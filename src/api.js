@@ -395,14 +395,30 @@ export function connectionHistory(deviceId, days = 3) {
 
 
 /** 扫整个 /24 网段找开着的服务（并发 40，超时 400ms） */
-export async function scanSubnet(cidr, ports) {
+export async function scanSubnet(cidr, ports, focusIp) {
   const net = await import("node:net");
-  const m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.0\/(\d{1,2})$/.exec(String(cidr || ""));
-  if (!m || Number(m[2]) < 24) throw new Error("只支持扫描 /24 网段，例：10.0.0.0/24");
-  const base = m[1];
-  const plist = [...new Set((ports && ports.length ? ports : [80, 443, 8000, 8080, 9000]).map(Number).filter(Boolean))];
+  const m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}\/(\d{1,2})$/.exec(String(cidr || ""));
+  if (!m) throw new Error("网段格式不对，例：10.0.0.0/24");
+  const bits = Number(m[2]);
+  const base3 = m[1];                      // a.b.c
+
+  // /16 这种大网段不整段扫（6 万多台）。优先扫「设备自己 IP 所在的那个 /24」，
+  // 用户的服务基本都在这一段里；需要扫别的段时前端会传 focus 指定。
+  let target3 = base3;
+  let note = "";
+  if (bits < 24) {
+    const f = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/.exec(String(focusIp || ""));
+    if (f && ipInCidr(String(focusIp), cidr)) {
+      target3 = f[1];
+      note = `${cidr} 太大，只扫了本机所在的 ${target3}.0/24`;
+    } else {
+      note = `${cidr} 太大，只扫了第一段 ${target3}.0/24`;
+    }
+  }
+
+  const plist = [...new Set((ports && ports.length ? ports : [22, 80, 443, 3000, 5000, 8000, 8080, 8443, 9000, 9090, 5244]).map(Number).filter(Boolean))];
   const hosts = [];
-  for (let i = 1; i <= 254; i++) hosts.push(`${base}.${i}`);
+  for (let i = 1; i <= 254; i++) hosts.push(`${target3}.${i}`);
 
   const checkOne = (host, port) => new Promise((resolve) => {
     const sock = new net.Socket();
@@ -428,7 +444,7 @@ export async function scanSubnet(cidr, ports) {
   };
   await Promise.all(Array.from({ length: 40 }, worker));
   found.sort((a, b) => (a.host < b.host ? -1 : a.host > b.host ? 1 : a.port - b.port));
-  return { cidr, scanned: tasks.length, found };
+  return { cidr, scanned: `${target3}.0/24`, scannedCount: tasks.length, note, found };
 }
 
 /** 从部署端扫某台设备（或任意内网 IP）上开着的常见端口，方便挑源站 */
@@ -1482,7 +1498,7 @@ export async function api(req, res, url, body) {
   }
 
   if (url.pathname === "/api/scan-subnet" && method === "POST") {
-    return scanSubnet(body?.cidr, String(body?.ports || "").split(/[,\s]+/).filter(Boolean));
+    return scanSubnet(body?.cidr, String(body?.ports || "").split(/[,\s]+/).filter(Boolean), body?.focus);
   }
 
   if (url.pathname === "/api/sites" && method === "GET") {

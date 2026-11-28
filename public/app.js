@@ -1188,7 +1188,7 @@ async function viewPublishPage(main) {
         });
         if (cidr) {
           try {
-            const r2 = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr }) });
+            const r2 = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr, focus: String(d.lan_ip || "").split(",")[0] }) });
             (r2.found || []).forEach(x => found.push(`${x.host}:${x.port}`));
           } catch { /* ignore */ }
         }
@@ -1237,7 +1237,7 @@ async function viewPublishPage(main) {
         });
         if (!cidr) { toast(`${d.name} 没有可独立扫描的网段`, true); continue; }
         try {
-          const r = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr }) });
+          const r = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr, focus: String(d.lan_ip || "").split(",")[0] }) });
           (r.found || []).forEach(x => all.push(`${x.host}:${x.port}`));
         } catch (e) { toast(e.message, true); }
       }
@@ -1422,10 +1422,11 @@ async function viewSites(main) {
     toast("已加入 " + hostPort);
   };
 
+  let lastNote = "";
   const renderFound = (cidr, found) => {
     const out = main.querySelector("#scOut");
     if (!found.length) { out.textContent = `${cidr} 没扫到常见服务（可填额外端口再扫）`; return; }
-    out.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">${esc(cidr)} 发现 ${found.length} 个服务，点一下加为源站：</div><div id="scChips"></div>`;
+    out.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">${esc(lastNote || cidr)} 发现 ${found.length} 个服务，点一下加为源站：</div><div id="scChips"></div>`;
     renderChips(out.querySelector("#scChips"),
       found.map(x => ({ label: `${x.host}:${x.port}`, host: x.host, port: x.port })),
       (x) => addSource(`${x.host}:${x.port}`));
@@ -1437,7 +1438,9 @@ async function viewSites(main) {
     const out = main.querySelector("#scOut");
     out.textContent = `正在自动发现 ${cidr} 里的服务…（约 10 秒）`;
     try {
-      const r = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr, ports: extra }) });
+      const focus = (main.querySelector("#scIp").value.trim() || (devSel2.selectedOptions[0]?.dataset.ip2 || "").split(",")[0]);
+      const r = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr, ports: extra, focus }) });
+      lastNote = r.note || cidr;
       foundCache.set(cidr + "|" + extra, r.found);
       renderFound(cidr, r.found);
     } catch (e) { out.textContent = e.message; }
@@ -1514,7 +1517,15 @@ async function viewSites(main) {
     try {
       await api("/api/sites", { method: "POST", body: JSON.stringify({
         hostname: main.querySelector("#stHost").value.trim(),
-        targets: stRows.map(x => x.trim()).filter(Boolean).join("\n"),
+        targets: stRows.map(x => {
+          const v = x.trim();
+          if (!v) return "";
+          if (/^\d{1,5}$/.test(v)) {                    // 只填了端口 → 用所选设备的 mesh IP
+            const ip = (main.querySelector("#scDev").selectedOptions[0]?.dataset.ip || "").split(",")[0];
+            return ip ? `${ip}:${v}` : v;
+          }
+          return v;
+        }).filter(Boolean).join("\n"),
         mode: main.querySelector("#stMode").value,
       })});
       toast("已创建"); render();
