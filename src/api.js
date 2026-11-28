@@ -221,7 +221,9 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
   if (lanCidr !== undefined) {
     const v = String(lanCidr || "").split(",").map(x => x.trim())
       .filter(x => /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(x)).slice(0, 6).join(",");
+    const before = String(self.lan_cidr || "");
     db.prepare("UPDATE devices SET lan_cidr = ? WHERE id = ?").run(v || null, self.id);
+    if (before !== (v || "")) syncAutoGateways().catch(() => {});
   }
 
   // Tailscale 地址单独记录，用于在面板上显示兜底状态
@@ -443,6 +445,19 @@ function ipInCidr(ip, cidr) {
   return (ipToInt(ip) & mask) === (ipToInt(net) & mask);
 }
 
+/** 两个网段是否重叠（任一方包含对方网络地址即算重叠） */
+function cidrOverlap(a, b) {
+  const [an, ab] = String(a).split("/");
+  const [bn, bb] = String(b).split("/");
+  const abits = Number(ab), bbits = Number(bb);
+  if (!an || !bn || !abits || !bbits) return false;
+  const aNet = ipToInt(an) & (abits === 0 ? 0 : (~0 << (32 - abits)) >>> 0);
+  const bNet = ipToInt(bn) & (bbits === 0 ? 0 : (~0 << (32 - bbits)) >>> 0);
+  const mask = Math.min(abits, bbits);
+  const m = mask === 0 ? 0 : (~0 << (32 - mask)) >>> 0;
+  return (aNet & m) === (bNet & m);
+}
+
 function hostOfTarget(t) {
   const s = String(t || "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
   return s.includes(":") ? s.split(":")[0] : s;
@@ -480,6 +495,31 @@ export async function syncAutoGateways() {
     if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) continue;
     const hit = deviceForIp(ip);
     if (hit && hit.cidr) want.set(hit.cidr, hit.dev.id);
+  }
+
+  // 每台设备自报的内网网段也自动发布进 mesh（LAN 里的机器才能访问其它节点）。
+  // 网段重叠时保留「更宽」的那个：例如 openwrt 的 10.0.0.0/16 会盖住云主机的 10.0.0.0/24，
+  // 避免把云厂商的 VCN 网段当成 LAN 抢走路由。
+  const lanCandidates = [];
+  for (const d of db.prepare("SELECT * FROM devices WHERE revoked_at IS NULL AND IFNULL(lan_cidr,'') != ''").all()) {
+    for (const c of String(d.lan_cidr || "").split(",").map(x => x.trim()).filter(Boolean)) {
+      const bits = Number(String(c).split("/")[1] || 32);
+      lanCandidates.push({ cidr: c, devId: d.id, bits });
+    }
+  }
+  lanCandidates.sort((a, b) => a.bits - b.bits);
+  const chosen = [];
+  for (const c of lanCandidates) {
+    const overlap = chosen.find(x => cidrOverlap(x.cidr, c.cidr));
+    if (overlap) {
+      if (overlap.devId !== c.devId) {
+        db.prepare("INSERT INTO events(type, device_id, message, created_at) VALUES(?,?,?,?)")
+          .run("device", c.devId, `网段 ${c.cidr} 与 ${overlap.cidr} 重叠，已跳过（保留更宽的那个）`, now());
+      }
+      continue;
+    }
+    chosen.push(c);
+    if (!want.has(c.cidr)) want.set(c.cidr, c.devId);
   }
 
   const devs = db.prepare("SELECT * FROM devices WHERE revoked_at IS NULL").all();
