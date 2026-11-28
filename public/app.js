@@ -1023,7 +1023,7 @@ async function viewPublishPage(main) {
               </select>
             </div>
             <div class="cell"><b>${esc(d.name)}</b> <span class="dim mono" style="font-size:11px">${esc(d.mesh_ip || "")}</span></div>
-            <div class="cell"><input class="pvIp" data-i="${i}" value="${esc(d.mesh_ip || "")}" style="width:100%;padding:4px 8px;border-radius:6px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:11.5px"></div>
+            <div class="cell"><input class="pvIp" data-i="${i}" list="pvSuggest" value="${esc(d.mesh_ip || "")}" style="width:100%;padding:4px 8px;border-radius:6px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:11.5px"></div>
             <div class="cell"><input class="pvPort" data-i="${i}" placeholder="8000" style="width:100%;padding:4px 8px;border-radius:6px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);font-size:11.5px"></div>
           </div>`).join("") || `<div class="empty">还没有设备</div>`}
       </div>
@@ -1053,6 +1053,8 @@ async function viewPublishPage(main) {
       <div style="display:flex;gap:8px;margin-top:10px">
         <button class="btn primary" id="pvGo">发布到 Cloudflare</button>
         <button class="btn" id="pvProbe">探活所有服务</button>
+        <button class="btn" id="pvDiscover">自动发现服务</button>
+        <datalist id="pvSuggest"></datalist>
       </div>
       <div id="pvOut"></div>
     </div>
@@ -1134,6 +1136,48 @@ async function viewPublishPage(main) {
     "3) 复制 token（只显示一次），粘到面板「设置 → Cloudflare」",
     "4) Account ID 在域名概览页右下角可以看到",
   ].join("\n"));
+  const disc = main.querySelector("#pvDiscover");
+  if (disc) disc.onclick = async () => {
+    const dl = main.querySelector("#pvSuggest");
+    const picked = order.map(i => list[Number(i)]).filter(Boolean);
+    if (!picked.length) return toast("先选一台设备（主/备）", true);
+    disc.disabled = true; disc.textContent = "发现中…";
+    const found = [];
+    try {
+      for (const d of picked) {
+        // 1) 扫它自己的 mesh 地址上的常见端口
+        try {
+          const r1 = await api("/api/scan", { method: "POST", body: JSON.stringify({ deviceId: d.id }) });
+          (r1.open || []).forEach(p => found.push(`${d.mesh_ip}:${p}`));
+        } catch { /* ignore */ }
+        // 2) 有内网网段的，扫 /24 一次
+        const cidr = String(d.lan_cidr || "").split(",")[0];
+        if (cidr && /\/24$/.test(cidr)) {
+          try {
+            const r2 = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr }) });
+            (r2.found || []).forEach(x => found.push(`${x.host}:${x.port}`));
+          } catch { /* ignore */ }
+        }
+      }
+      const uniq = [...new Set(found)];
+      dl.innerHTML = uniq.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+      // 选到 "host:port" 时自动拆成地址 + 端口两栏
+      main.querySelectorAll(".pvIp").forEach(inp => {
+        inp.oninput = () => {
+          const v = inp.value.trim();
+          if (v.includes(":")) {
+            const [h, pt] = v.split(":");
+            inp.value = h;
+            const portEl = main.querySelector(`.pvPort[data-i="${inp.dataset.i}"]`);
+            if (portEl && pt) portEl.value = pt;
+            preview();
+          }
+        };
+      });
+      toast(uniq.length ? `发现 ${uniq.length} 个服务，点地址框会看到候选` : "没发现服务");
+    } finally { disc.disabled = false; disc.textContent = "自动发现服务"; }
+  };
+
   main.querySelector("#pvProbe").onclick = async () => {
     try { await api("/api/tunnels/probe", { method: "POST", body: "{}" }); toast("已探活"); render(); }
     catch (e) { toast(e.message, true); }

@@ -451,6 +451,17 @@ function ipInCidr(ip, cidr) {
   return (ipToInt(ip) & mask) === (ipToInt(net) & mask);
 }
 
+
+/** 把「设备自己的内网 IP」换成它的 mesh IP —— 服务跑在节点本机上，走 mesh 地址最直接 */
+export function normalizeTarget(host) {
+  const devs = db.prepare("SELECT id, name, mesh_ip, lan_ip FROM devices WHERE revoked_at IS NULL").all();
+  for (const d of devs) {
+    const ips = String(d.lan_ip || "").split(",").map(x => x.trim()).filter(Boolean);
+    if (ips.includes(host) && d.mesh_ip) return { host: d.mesh_ip, note: `${host} 是 ${d.name} 本机内网地址，已改用 ${d.mesh_ip}` };
+  }
+  return { host, note: "" };
+}
+
 /** 两个网段是否重叠（任一方包含对方网络地址即算重叠） */
 function cidrOverlap(a, b) {
   const [an, ab] = String(a).split("/");
@@ -508,6 +519,8 @@ export async function syncAutoGateways() {
   // 避免把云厂商的 VCN 网段当成 LAN 抢走路由。
   const lanCandidates = [];
   for (const d of db.prepare("SELECT * FROM devices WHERE revoked_at IS NULL AND IFNULL(lan_cidr,'') != ''").all()) {
+    const isGw = String(d.roles || "").split(",").map(x => x.trim()).includes("gateway");
+    if (!isGw) continue;   // 云主机的 VCN 网段没必要发布，服务直接用 mesh IP 更直接
     for (const c of String(d.lan_cidr || "").split(",").map(x => x.trim()).filter(Boolean)) {
       const bits = Number(String(c).split("/")[1] || 32);
       lanCandidates.push({ cidr: c, devId: d.id, bits });
@@ -1400,9 +1413,15 @@ export async function api(req, res, url, body) {
 
   if (url.pathname === "/api/sites" && method === "POST") {
     const hostname = String(body?.hostname || "").trim().toLowerCase();
-    const targets = (Array.isArray(body?.targets) ? body.targets : String(body?.targets || "").split(/[,\n]/))
+    const rawTargets = (Array.isArray(body?.targets) ? body.targets : String(body?.targets || "").split(/[,\n]/))
       .map(x => String(x).trim()).filter(Boolean);
     if (!/^[a-z0-9.*-]+$/.test(hostname)) throw new Error("域名格式不对");
+    // 指向「设备自己的内网 IP」时换成 mesh IP，避免为一个 VCN 网段配网关
+    const targets = rawTargets.map(t => {
+      const [h, p] = String(t).replace(/^https?:\/\//, "").split(":");
+      const n = normalizeTarget(h);
+      return p ? `${n.host}:${p}` : n.host;
+    });
     if (!targets.length) throw new Error("至少一个源站，例：10.0.0.109:8000");
     const norm = targets.map(t => (/^https?:\/\//.test(t) ? t : "http://" + t));
     const id = "site_" + crypto.randomBytes(4).toString("hex");
@@ -2055,7 +2074,14 @@ ingress:
     // 支持多目标：逗号或换行分隔，例如 http://10.88.0.3:8000, http://10.88.0.4:8000
     const targets = [...new Set(String(backend)
       .split(/[,\n]/).map(x => x.trim()).filter(Boolean)
-      .map(x => (/^https?:\/\//.test(x) ? x : "http://" + x)))];
+      .map(x => (/^https?:\/\//.test(x) ? x : "http://" + x))
+      // 指向「设备自己的内网 IP」时换成 mesh IP，避免为一个 VCN 网段配网关
+      .map(u => {
+        const m2 = /^https?:\/\/([^/:]+)(:\d+)?/.exec(u);
+        if (!m2) return u;
+        const n = normalizeTarget(m2[1]);
+        return n.note ? u.replace(m2[1], n.host) : u;
+      }))];
     if (!targets.length) throw new Error("后端要写成 http://10.88.0.5:8080");
     for (const t of targets) {
       if (!/^https?:\/\/[^\s]+$/.test(t)) throw new Error(`后端地址格式不对：${t}`);
