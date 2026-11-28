@@ -1454,8 +1454,13 @@ async function viewSites(main) {
     const cidr = ownCidr(devId, cidrs);
     const shadowed = cidrs.find(c => !cidr || c !== cidr);
     const shadowInfo = shadowed ? ownerOf(shadowed) : null;
+    const focus24 = (() => {
+      const ip = (ips[0] || "").split(".").slice(0, 3).join(".");
+      return ip ? `${ip}.0/24` : "";
+    })();
     hintEl.innerHTML = cidr
-      ? `${esc(opt.textContent.trim())} · 本机内网 IP <b>${esc(ips[0] || "—")}</b> · 网段 <b>${esc(cidr)}</b>`
+      ? `${esc(opt.textContent.trim())} · 本机内网 IP <b>${esc(ips[0] || "—")}</b> · 网段 <b>${esc(cidr)}</b>` +
+        (Number(cidr.split("/")[1]) < 24 && focus24 ? ` · 实际只扫 <b>${esc(focus24)}</b>（常用的那一段）` : "")
       : (cidrs.length
           ? `这台上报的 <b>${esc(cidrs.join(", "))}</b> 里装着别的设备（${esc(shadowInfo?.ownerName || "另一台")}），说明是撞段的云内网 / VCN，<b>不扫</b>；这台的服服务请用「上报端口」或直接用它的 mesh 地址`
           : "这台还没上报内网网段（节点同步一次后就会出现）；也可以手动填 IP 扫");
