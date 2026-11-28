@@ -611,6 +611,19 @@ export async function syncAutoGateways() {
   return { devices: devs.length, routes: [...want.keys()] };
 }
 
+
+/** 确保容器内 ip_forward 打开（重启后会复位，星型转发全靠它） */
+export async function ensureForwarding() {
+  try {
+    const fs = (await import("node:fs")).default;
+    if (fs.readFileSync("/proc/sys/net/ipv4/ip_forward", "utf8").trim() !== "1") {
+      fs.writeFileSync("/proc/sys/net/ipv4/ip_forward", "1");
+      return true;
+    }
+  } catch { /* 没有权限就算了 */ }
+  return false;
+}
+
 /** 控制台实际下发给某台设备的「对端表」——用来在面板上看完整路由 */
 export function routeTableFor(deviceId, hostHeader) {
   const self = db.prepare("SELECT * FROM devices WHERE id = ?").get(deviceId);
