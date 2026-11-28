@@ -67,3 +67,30 @@ jobs:
           platforms: linux/amd64,linux/arm64
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # 只保留最近 3 次运行，其余自动删除（避免 Actions 列表越堆越长）
+  cleanup:
+    runs-on: ubuntu-latest
+    needs: [build]
+    if: github.event_name == 'push'
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Keep only latest 3 workflow runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eo pipefail
+          KEEP=3
+          n=0
+          # 只处理已结束的运行，避免误删正在跑的
+          for id in $(gh run list --repo "$GITHUB_REPOSITORY" --limit 100 \
+                       --json databaseId,status \
+                       --jq '.[] | select(.status=="completed") | .databaseId'); do
+            n=$((n + 1))
+            [ "$id" = "$GITHUB_RUN_ID" ] && continue
+            if [ "$n" -gt "$KEEP" ]; then
+              gh run delete "$id" --repo "$GITHUB_REPOSITORY" && echo "deleted run $id"
+            fi
+          done
