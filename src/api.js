@@ -223,7 +223,7 @@ export async function peersForNode(nodeToken, hostHeader) {
 }
 
 /** 节点每次刷新时顺带上报自己的 endpoint（公网 IP 可能变） */
-export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCidr, lanIp) {
+export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCidr, lanIp, listenPorts) {
   const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
   const self = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
   if (!self) throw Object.assign(new Error("节点凭据无效"), { status: 401 });
@@ -235,6 +235,12 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
     const before = String(self.lan_cidr || "");
     db.prepare("UPDATE devices SET lan_cidr = ? WHERE id = ?").run(v || null, self.id);
     if (before !== (v || "")) syncAutoGateways().catch(() => {});
+  }
+
+  if (listenPorts !== undefined) {
+    const v = String(listenPorts || "").split(",").map(x => x.trim())
+      .filter(x => /^\d{1,5}$/.test(x)).slice(0, 40).join(",");
+    db.prepare("UPDATE devices SET listen_ports = ? WHERE id = ?").run(v || null, self.id);
   }
 
   if (lanIp !== undefined) {
@@ -427,7 +433,7 @@ export async function scanSubnet(cidr, ports) {
 /** 从部署端扫某台设备（或任意内网 IP）上开着的常见端口，方便挑源站 */
 export async function scanPorts(host, extraPorts = []) {
   const net = await import("node:net");
-  const common = [80, 443, 3000, 5000, 8000, 8080, 8081, 8443, 8888, 9000, 9090, 41399, 5244, 8096, 8123];
+  const common = [22, 80, 81, 443, 888, 1880, 3000, 3306, 5000, 5001, 5432, 6379, 8000, 8080, 8081, 8088, 8090, 8096, 8123, 8443, 8888, 9000, 9001, 9090, 9091, 9443, 10000, 32400, 41399, 5244];
   const ports = [...new Set([...common, ...extraPorts.map(Number).filter(Boolean)])];
   const check = (port) => new Promise((resolve) => {
     const sock = new net.Socket();

@@ -1054,6 +1054,7 @@ async function viewPublishPage(main) {
         <button class="btn primary" id="pvGo">发布到 Cloudflare</button>
         <button class="btn" id="pvProbe">探活所有服务</button>
         <button class="btn" id="pvDiscover">自动发现服务</button>
+        <button class="btn" id="pvScanLan">扫整个内网</button>
         <datalist id="pvSuggest"></datalist>
       </div>
       <div id="pvOut"></div>
@@ -1145,6 +1146,9 @@ async function viewPublishPage(main) {
     const found = [];
     try {
       for (const d of picked) {
+        // 0) 设备自己上报的监听端口（最准，不会漏）
+        String(d.listen_ports || "").split(",").map(x => x.trim()).filter(Boolean)
+          .forEach(p => found.push(`${d.mesh_ip}:${p}`));
         // 1) 扫它自己的 mesh 地址上的常见端口
         try {
           const r1 = await api("/api/scan", { method: "POST", body: JSON.stringify({ deviceId: d.id }) });
@@ -1176,6 +1180,28 @@ async function viewPublishPage(main) {
       });
       toast(uniq.length ? `发现 ${uniq.length} 个服务，点地址框会看到候选` : "没发现服务");
     } finally { disc.disabled = false; disc.textContent = "自动发现服务"; }
+  };
+
+  const scanLan = main.querySelector("#pvScanLan");
+  if (scanLan) scanLan.onclick = async () => {
+    const picked = order.map(i => list[Number(i)]).filter(Boolean);
+    if (!picked.length) return toast("先选一台设备", true);
+    const dl = main.querySelector("#pvSuggest");
+    const all = [];
+    scanLan.disabled = true; scanLan.textContent = "扫描中…";
+    try {
+      for (const d of picked) {
+        const cidr = String(d.lan_cidr || "").split(",")[0];
+        if (!cidr) continue;
+        try {
+          const r = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr }) });
+          (r.found || []).forEach(x => all.push(`${x.host}:${x.port}`));
+        } catch (e) { toast(e.message, true); }
+      }
+      const uniq = [...new Set(all)];
+      dl.innerHTML = uniq.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+      toast(uniq.length ? `内网发现 ${uniq.length} 个服务` : "内网没扫到服务");
+    } finally { scanLan.disabled = false; scanLan.textContent = "扫整个内网"; }
   };
 
   main.querySelector("#pvProbe").onclick = async () => {
@@ -1249,7 +1275,7 @@ async function viewSites(main) {
       <label class="dim" style="font-size:11px;display:block;margin-top:10px">从设备里挑（先扫这台开了哪些端口）</label>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 10px">
         <select id="scDev" style="padding:6px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);min-width:200px">
-          ${(d.devices || []).filter(x => !x.revoked_at).map(x => `<option value="${esc(x.id)}" data-ip="${esc(x.mesh_ip || "")}" data-lan="${esc(x.lan_cidr || "")}" data-ip2="${esc(x.lan_ip || "")}">${esc(x.name)} · ${esc(x.mesh_ip || "")}</option>`).join("") || '<option value="">（还没有设备）</option>'}
+          ${(d.devices || []).filter(x => !x.revoked_at).map(x => `<option value="${esc(x.id)}" data-ip="${esc(x.mesh_ip || "")}" data-lan="${esc(x.lan_cidr || "")}" data-ip2="${esc(x.lan_ip || "")}" data-ports="${esc(x.listen_ports || "")}">${esc(x.name)} · ${esc(x.mesh_ip || "")}</option>`).join("") || '<option value="">（还没有设备）</option>'}
         </select>
         <input id="scIp" placeholder="或直接填内网 IP（如 10.0.0.109）" style="flex:1;min-width:160px;padding:6px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:12px">
         <input id="scExtra" placeholder="额外端口（可选）：65000,7000" style="min-width:170px;padding:6px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:12px">
@@ -1361,6 +1387,21 @@ async function viewSites(main) {
     hintEl.innerHTML = cidr
       ? `${esc(opt.textContent.trim())} · 本机内网 IP <b>${esc(ips[0] || "—")}</b> · 网段 <b>${esc(cidr)}</b>`
       : "这台还没上报内网网段（节点同步一次后就会出现）；也可以手动填 IP 扫";
+    // 先展示设备自己上报的监听端口（最准，不漏）
+    const reported = String(opt?.dataset.ports || "").split(",").filter(Boolean);
+    if (reported.length) {
+      const out = main.querySelector("#scOut");
+      out.innerHTML = `该设备上报的监听端口（点一下加为源站）：<br>` +
+        reported.map(p => `<button class="btn sm" data-host="${esc(ips[0] || "")}" data-port="${p}" style="margin:3px 5px 3px 0">${esc(ips[0] || "")}:${p}</button>`).join("");
+      out.querySelectorAll("[data-host]").forEach(b => {
+        b.onclick = () => {
+          stRows = stRows.filter(x => x.trim());
+          stRows.push(`${b.dataset.host}:${b.dataset.port}`);
+          if (!stRows.length) stRows = [""];
+          stRender(); toast("已加入 " + b.textContent);
+        };
+      });
+    }
     if (cidr) autoScan(cidr, (main.querySelector("#scExtra").value || "").trim());
   };
   devSel2.onchange = showHint; showHint();

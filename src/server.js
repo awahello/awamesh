@@ -117,6 +117,8 @@ PUB="$(wg pubkey < /etc/wireguard/$IFACE.key)"
 
 echo "==> 2.5/4 探测公网地址（决定能不能和别的节点直连）"
 WGPORT="$(wg show "$IFACE" listen-port 2>/dev/null || echo 51820)"
+# 本机监听端口（ss 优先，OpenWrt 用 netstat），面板据此直接给出服务候选，不靠扫描猜
+LPORTS="$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | awk 'NR>1 {n=split($4,a,":"); if (a[n] ~ /^[0-9]+$/) print a[n]}' | sort -un | grep -v -x -e 51820 -e "$PORT" | tr '\n' ',' | sed 's/,$//')"
 PUBIP="$(curl -fsS --max-time 6 https://api.ipify.org 2>/dev/null || curl -fsS --max-time 6 https://ifconfig.me 2>/dev/null || true)"
 V6="$(ip -6 addr show scope global 2>/dev/null | sed -n 's/.*inet6 \\([^/]*\\)\\/.*/\\1/p' | grep -vi '^fe80' | head -1)"
 ENDPOINT=""
@@ -461,7 +463,7 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/join/hit" && req.method === "POST") {
       const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
       const body = await readBody(req);
-      return json(res, 200, await updateNodeEndpoint(token, body?.endpoint, body?.port, body?.ts, body?.lan, body?.lanip));
+      return json(res, 200, await updateNodeEndpoint(token, body?.endpoint, body?.port, body?.ts, body?.lan, body?.lanip, body?.ports));
     }
 
     const dp = p.match(/^\/dp\/(dp_[a-z0-9]{8,})$/i);
@@ -733,7 +735,7 @@ function peersInner() {
     "PORT=\"$(wg show \"$IFACE\" listen-port 2>/dev/null || echo 51820)\"",
     "[ -n \"$PUBIP\" ] && curl -fsS -X POST \"$SERVER/api/join/hit\" \\",
     "  -H \"Authorization: Bearer $TOKEN\" -H 'Content-Type: application/json' \\",
-    "  -d \"{\\\"endpoint\\\":\\\"$PUBIP:$PORT\\\",\\\"ts\\\":\\\"$TSIP\\\",\\\"lan\\\":\\\"$LAN\\\",\\\"lanip\\\":\\\"$LANIP\\\"}\" >/dev/null 2>&1 || true",
+    "  -d \"{\\\"endpoint\\\":\\\"$PUBIP:$PORT\\\",\\\"ts\\\":\\\"$TSIP\\\",\\\"lan\\\":\\\"$LAN\\\",\\\"lanip\\\":\\\"$LANIP\\\",\\\"ports\\\":\\\"$LPORTS\\\"}\" >/dev/null 2>&1 || true",
     "CODE=\"$(curl -sS -o /tmp/awa.state -w '%{http_code}' --max-time 10 \\",
     "  -H \"Authorization: Bearer $TOKEN\" \"$SERVER/api/join/state?format=shell\" 2>/dev/null || echo 000)\"",
     "case \"$CODE\" in",
