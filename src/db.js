@@ -102,6 +102,8 @@ try { db.exec("ALTER TABLE devices ADD COLUMN p2p_retry_at INTEGER DEFAULT 0"); 
 try { db.exec("ALTER TABLE devices ADD COLUMN lan_cidr TEXT"); } catch {}
 // 面板自动加的网关网段（删除源站时据此回收，不影响用户手填的）
 try { db.exec("ALTER TABLE devices ADD COLUMN auto_routes TEXT"); } catch {}
+// 节点自报的内网本机地址（面板直接展示，不用猜）
+try { db.exec("ALTER TABLE devices ADD COLUMN lan_ip TEXT"); } catch {}
 // 经 Tailscale 回连（设备没有公网/不能开端口时用）
 try { db.exec("ALTER TABLE devices ADD COLUMN via_ts INTEGER DEFAULT 0"); } catch {}
 // 每台设备是否参与 P2P 直连（0 = 只走控制台转发，用于打洞总是失败的网络）

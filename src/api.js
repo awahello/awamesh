@@ -212,7 +212,7 @@ export function peersForNode(nodeToken, hostHeader) {
 }
 
 /** 节点每次刷新时顺带上报自己的 endpoint（公网 IP 可能变） */
-export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCidr) {
+export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCidr, lanIp) {
   const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
   const self = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
   if (!self) throw Object.assign(new Error("节点凭据无效"), { status: 401 });
@@ -224,6 +224,12 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
     const before = String(self.lan_cidr || "");
     db.prepare("UPDATE devices SET lan_cidr = ? WHERE id = ?").run(v || null, self.id);
     if (before !== (v || "")) syncAutoGateways().catch(() => {});
+  }
+
+  if (lanIp !== undefined) {
+    const v = String(lanIp || "").split(",").map(x => x.trim())
+      .filter(x => /^\d{1,3}(\.\d{1,3}){3}$/.test(x)).slice(0, 8).join(",");
+    db.prepare("UPDATE devices SET lan_ip = ? WHERE id = ?").run(v || null, self.id);
   }
 
   // Tailscale 地址单独记录，用于在面板上显示兜底状态

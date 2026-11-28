@@ -246,65 +246,13 @@ if [ -n "\${NODETOKEN:-}" ]; then
   printf '%s' "$NODETOKEN" > /etc/wireguard/awa.token
   chmod 600 /etc/wireguard/awa.token
   cat > "$BINDIR/awa-peers" <<'PEERS'
-#!/bin/sh
-SERVER="@@SERVER@@"; IFACE="@@IFACE@@"; TOKEN="$(cat /etc/wireguard/awa.token)"
-PUBIP="\$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)"
-TSIP="\$(tailscale ip -4 2>/dev/null | head -1)"
-[ -n "\$PUBIP" ] && curl -fsS -X POST "\$SERVER/api/join/hit" \
-  -H "Authorization: Bearer \$TOKEN" -H 'Content-Type: application/json' \
-  -d "{\\\"endpoint\\\":\\\"\$PUBIP:$(wg show \$IFACE listen-port 2>/dev/null || echo 51820)\\\",\\\"ts\\\":\\\"\$TSIP\\\"}" >/dev/null 2>&1 || true
-CODE="\$(curl -sS -o /tmp/awa.state -w '%{http_code}' --max-time 10 \\
-  -H "Authorization: Bearer \$TOKEN" "\$SERVER/api/join/state?format=shell" 2>/dev/null || echo 000)"
-
-case "\$CODE" in
-  200) : ;;
-  401|403)
-    echo "awamesh: 凭据已失效（设备在控制台被删除或吊销），正在清理本机配置" >&2
-    command -v wg-quick >/dev/null 2>&1 && wg-quick down "\$IFACE" >/dev/null 2>&1 || true
-    ip link del "\$IFACE" >/dev/null 2>&1 || true
-    rm -f /etc/wireguard/"\$IFACE.conf" /etc/wireguard/awa.token /etc/wireguard/awa.iface
-    if command -v systemctl >/dev/null 2>&1; then
-      systemctl disable --now awa-peers.timer >/dev/null 2>&1 || true
-      rm -f /etc/systemd/system/awa-peers.timer /etc/systemd/system/awa-peers.service
-      systemctl daemon-reload >/dev/null 2>&1 || true
-    fi
-    command -v crontab >/dev/null 2>&1 && { crontab -l 2>/dev/null | grep -v awa-peers | crontab - 2>/dev/null || true; }
-    rm -f /usr/local/bin/awa-peers
-    exit 0
-    ;;
-  *) exit 0 ;;
-esac
-
-while read -r kind a b c _rest; do
-      case "\$kind" in
-        PEER)
-          if [ -n "\$c" ] && [ "\$c" != "-" ]; then
-            wg set "\$IFACE" peer "\$a" allowed-ips "\$b" endpoint "\$c" persistent-keepalive 25 2>/dev/null || true
-          else
-            wg set "\$IFACE" peer "\$a" allowed-ips "\$b" persistent-keepalive 25 2>/dev/null || true
-          fi
-          ;;
-        FLAG)
-          if [ "\$a" = "forward" ] && [ "\$b" = "1" ]; then
-            sysctl -qw net.ipv4.ip_forward=1 2>/dev/null || true
-            sysctl -qw net.ipv6.conf.all.forwarding=1 2>/dev/null || true
-          fi
-          ;;
-      esac
-    done < /tmp/awa.state
-# 保留 /tmp/awa.state 方便排查（每次覆盖，不占空间）
-
-# 清理控制台不再下发的 /32 对端（例如关闭 P2P 后）。绝不动 hub 那条（allowed-ips 含 /24）
-# 只在拿到 200 时才清理，避免控制台临时不可用时把对端删光
-[ "$CODE" = "200" ] && wg show "\$IFACE" allowed-ips 2>/dev/null | while read -r pk ips; do
-  case "\$ips" in
-    */24|*/16|0.0.0.0/0) continue ;;
-  esac
-  if ! grep -q "^PEER \$pk " /tmp/awa.state 2>/dev/null; then
-    wg set "\$IFACE" peer "\$pk" remove 2>/dev/null || true
-  fi
-done
+${peersInner()}
 PEERS
+  if sed --version >/dev/null 2>&1; then
+    sed -i "s#@@SERVER@@#$SERVER#g" "$BINDIR/awa-peers"
+  else
+    sed "s#@@SERVER@@#$SERVER#g" "$BINDIR/awa-peers" > /tmp/awa.peers.new && mv /tmp/awa.peers.new "$BINDIR/awa-peers"
+  fi
   sed -i "s#@@SERVER@@#$SERVER#; s#@@IFACE@@#$IFACE#" "$BINDIR/awa-peers" 2>/dev/null || {
     sed -e "s#@@SERVER@@#$SERVER#" -e "s#@@IFACE@@#$IFACE#" "$BINDIR/awa-peers" > /tmp/awa.peers.new && mv /tmp/awa.peers.new "$BINDIR/awa-peers"
   }
@@ -513,7 +461,7 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/join/hit" && req.method === "POST") {
       const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
       const body = await readBody(req);
-      return json(res, 200, await updateNodeEndpoint(token, body?.endpoint, body?.port, body?.ts, body?.lan));
+      return json(res, 200, await updateNodeEndpoint(token, body?.endpoint, body?.port, body?.ts, body?.lan, body?.lanip));
     }
 
     const dp = p.match(/^\/dp\/(dp_[a-z0-9]{8,})$/i);
@@ -768,9 +716,8 @@ function autoBackupOnce() {
 
 
 /** 只装/修「对端同步」脚本：节点上已经有 awa.token 时用这个补，不用重装整条链路 */
-function peersOnlyScript(req) {
-  const base = publicBase(req);
-  const inner = [
+function peersInner() {
+  return [
     "#!/bin/sh",
     "SERVER=\"@@SERVER@@\"",
     "IFACE=\"awa0\"",
@@ -779,11 +726,14 @@ function peersOnlyScript(req) {
     "[ -n \"$TOKEN\" ] || exit 0",
     "PUBIP=\"$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)\"",
     "TSIP=\"$(tailscale ip -4 2>/dev/null | head -1)\"",
-    "LAN=\"$(ip -4 route 2>/dev/null | awk '/scope link/ && $1 !~ /^10\\.88\\./ {printf \"%s,\", $1}' | sed 's/,$//')\"",
+    "# 内网网段：排除 mesh 自身、链路本地、容器网桥",
+    "LAN=\"$(ip -4 route 2>/dev/null | awk '/scope link/ && $1 !~ /^10\\.88\\./ && $1 !~ /^169\\.254\\./ && $3 !~ /^(docker|br-|veth|cni|virbr)/ {printf \"%s,\", $1}' | sed 's/,$//')\"",
+    "# 本机内网地址：排除 mesh 与链路本地，面板直接展示",
+    "LANIP=\"$(ip -4 addr show scope global 2>/dev/null | awk '/inet / {split($2,a,\"/\"); if (a[1] !~ /^10\\.88\\./ && a[1] !~ /^169\\.254\\./) printf \"%s,\", a[1]}' | sed 's/,$//')\"",
     "PORT=\"$(wg show \"$IFACE\" listen-port 2>/dev/null || echo 51820)\"",
     "[ -n \"$PUBIP\" ] && curl -fsS -X POST \"$SERVER/api/join/hit\" \\",
     "  -H \"Authorization: Bearer $TOKEN\" -H 'Content-Type: application/json' \\",
-    "  -d \"{\\\"endpoint\\\":\\\"$PUBIP:$PORT\\\",\\\"ts\\\":\\\"$TSIP\\\",\\\"lan\\\":\\\"$LAN\\\"}\" >/dev/null 2>&1 || true",
+    "  -d \"{\\\"endpoint\\\":\\\"$PUBIP:$PORT\\\",\\\"ts\\\":\\\"$TSIP\\\",\\\"lan\\\":\\\"$LAN\\\",\\\"lanip\\\":\\\"$LANIP\\\"}\" >/dev/null 2>&1 || true",
     "CODE=\"$(curl -sS -o /tmp/awa.state -w '%{http_code}' --max-time 10 \\",
     "  -H \"Authorization: Bearer $TOKEN\" \"$SERVER/api/join/state?format=shell\" 2>/dev/null || echo 000)\"",
     "case \"$CODE\" in",
@@ -806,6 +756,10 @@ function peersOnlyScript(req) {
     "esac",
     "sh /tmp/awa.state >/dev/null 2>&1 || true",
   ].join("\n");
+}
+
+function peersOnlyScript(req) {
+  const base = publicBase(req);
 
   return `#!/bin/sh
 # awamesh 对端同步脚本安装器（不动 WireGuard 接口，只补定时任务）
@@ -820,7 +774,7 @@ BINDIR=/usr/local/bin
 [ -d "$BINDIR" ] || BINDIR=/tmp
 
 cat > "$BINDIR/awa-peers" <<'PEERS'
-${inner}
+${peersInner()}
 PEERS
 
 # 占位符替换（用这里已知的 SERVER）

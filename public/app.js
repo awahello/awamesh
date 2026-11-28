@@ -1205,7 +1205,7 @@ async function viewSites(main) {
       <label class="dim" style="font-size:11px;display:block;margin-top:10px">从设备里挑（先扫这台开了哪些端口）</label>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 10px">
         <select id="scDev" style="padding:6px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);min-width:200px">
-          ${(d.devices || []).filter(x => !x.revoked_at).map(x => `<option value="${esc(x.id)}" data-ip="${esc(x.mesh_ip || "")}" data-lan="${esc(x.lan_cidr || "")}">${esc(x.name)} · ${esc(x.mesh_ip || "")}</option>`).join("") || '<option value="">（还没有设备）</option>'}
+          ${(d.devices || []).filter(x => !x.revoked_at).map(x => `<option value="${esc(x.id)}" data-ip="${esc(x.mesh_ip || "")}" data-lan="${esc(x.lan_cidr || "")}" data-ip2="${esc(x.lan_ip || "")}">${esc(x.name)} · ${esc(x.mesh_ip || "")}</option>`).join("") || '<option value="">（还没有设备）</option>'}
         </select>
         <input id="scIp" placeholder="或直接填内网 IP（如 10.0.0.109）" style="flex:1;min-width:160px;padding:6px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:12px">
         <input id="scExtra" placeholder="额外端口（可选）：65000,7000" style="min-width:170px;padding:6px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:12px">
@@ -1280,12 +1280,44 @@ async function viewSites(main) {
 
   const hintEl = main.querySelector("#scHint");
   const devSel2 = main.querySelector("#scDev");
+  const foundCache = new Map();
+
+  const renderFound = (cidr, found) => {
+    const out = main.querySelector("#scOut");
+    if (!found.length) { out.textContent = `${cidr} 没扫到常见服务（可填额外端口再扫）`; return; }
+    out.innerHTML = `${cidr} 发现 ${found.length} 个服务，点一下就加为源站：<br>` +
+      found.map(x => `<button class="btn sm" data-host="${esc(x.host)}" data-port="${x.port}" style="margin:3px 5px 3px 0">${esc(x.host)}:${x.port}</button>`).join("");
+    out.querySelectorAll("[data-host]").forEach(b => {
+      b.onclick = () => {
+        stRows = stRows.filter(x => x.trim());
+        stRows.push(`${b.dataset.host}:${b.dataset.port}`);
+        if (!stRows.length) stRows = [""];
+        stRender(); toast("已加入 " + b.textContent);
+      };
+    });
+  };
+
+  const autoScan = async (cidr, extra) => {
+    if (!cidr) return;
+    if (foundCache.has(cidr + "|" + extra)) return renderFound(cidr, foundCache.get(cidr + "|" + extra));
+    const out = main.querySelector("#scOut");
+    out.textContent = `正在自动发现 ${cidr} 里的服务…（约 10 秒）`;
+    try {
+      const r = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr, ports: extra }) });
+      foundCache.set(cidr + "|" + extra, r.found);
+      renderFound(cidr, r.found);
+    } catch (e) { out.textContent = e.message; }
+  };
+
   const showHint = () => {
     const opt = devSel2.selectedOptions[0];
-    const cidr = opt?.dataset.lan || "";
-    hintEl.textContent = cidr
-      ? `${opt.textContent.trim()} 上报的内网网段：${cidr}（可以直接填 ${cidr.replace(/\.0\/\d+$/, ".x")} 下的地址，或点「扫整个内网」）`
+    const cidrs = (opt?.dataset.lan || "").split(",").filter(Boolean);
+    const ips = (opt?.dataset.ip2 || "").split(",").filter(Boolean);
+    const cidr = cidrs[0] || "";
+    hintEl.innerHTML = cidr
+      ? `${esc(opt.textContent.trim())} · 本机内网 IP <b>${esc(ips[0] || "—")}</b> · 网段 <b>${esc(cidr)}</b>`
       : "这台还没上报内网网段（节点同步一次后就会出现）；也可以手动填 IP 扫";
+    if (cidr) autoScan(cidr, (main.querySelector("#scExtra").value || "").trim());
   };
   devSel2.onchange = showHint; showHint();
 
