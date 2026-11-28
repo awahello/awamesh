@@ -479,6 +479,32 @@ export function normalizeTarget(host) {
   return { host, note: "" };
 }
 
+
+/** 当前「网段 → 设备」的实际归属（重叠时归给更宽的那个），面板扫描/提示都用它 */
+export function effectiveSubnets() {
+  const devs = db.prepare("SELECT * FROM devices WHERE revoked_at IS NULL").all();
+  const list = [];
+  for (const d of devs) {
+    const cidrs = [...splitRoutes(d.routes), ...String(d.lan_cidr || "").split(",").map(x => x.trim())];
+    for (const c of cidrs.filter(Boolean)) {
+      if (!/^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(c)) continue;
+      list.push({ cidr: c, bits: Number(c.split("/")[1]), deviceId: d.id, name: d.name, meshIp: d.mesh_ip });
+    }
+  }
+  list.sort((a, b) => a.bits - b.bits);
+  const out = [];
+  for (const c of list) {
+    if (out.find(x => cidrOverlap(x.cidr, c.cidr))) continue;   // 被更宽的覆盖，跳过
+    if (!out.find(x => x.cidr === c.cidr)) out.push(c);
+  }
+  // 补充：每个 CIDR 的「实际归属」
+  const all = list.map(c => {
+    const owner = out.find(x => cidrOverlap(x.cidr, c.cidr));
+    return { ...c, effective: owner ? owner.cidr : c.cidr, ownerId: owner ? owner.deviceId : c.deviceId, ownerName: owner ? owner.name : c.name };
+  });
+  return all;
+}
+
 /** 两个网段是否重叠（任一方包含对方网络地址即算重叠） */
 function cidrOverlap(a, b) {
   const [an, ab] = String(a).split("/");
@@ -1413,6 +1439,10 @@ export async function api(req, res, url, body) {
 
 
   // ---- 聚合入口：部署端做反代，把多个源站合成一个域名 ----
+  if (url.pathname === "/api/subnets" && method === "GET") {
+    return { subnets: effectiveSubnets() };
+  }
+
   if (url.pathname === "/api/scan" && method === "POST") {
     const dev = body?.deviceId ? db.prepare("SELECT * FROM devices WHERE id = ?").get(body.deviceId) : null;
     const host = String(body?.host || dev?.mesh_ip || "").trim();

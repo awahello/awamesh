@@ -1009,11 +1009,13 @@ function renderChips(el, items, onClick, perPage = 30) {
 }
 
 async function viewPublishPage(main) {
-  const [devs, zones, tun] = await Promise.all([
+  const [devs, zones, tun, sn2] = await Promise.all([
     api("/api/devices").catch(() => ({ devices: [] })),
     api("/api/cf/zones").catch(() => ({ zones: [], hint: "" })),
     api("/api/tunnels").catch(() => ({ tunnels: [], cfEnabled: false })),
+    api("/api/subnets").catch(() => ({ subnets: [] })),
   ]);
+  const ownerName = (cidr) => (sn2.subnets || []).find(x => x.cidr === cidr)?.ownerName || "";
   const list = (devs.devices || []).filter(d => !d.revoked_at);
   const svc = (tun.tunnels || []).filter(t => t.source === "awamesh");
 
@@ -1216,8 +1218,12 @@ async function viewPublishPage(main) {
     scanLan.disabled = true; scanLan.textContent = "扫描中…";
     try {
       for (const d of picked) {
-        const cidr = String(d.lan_cidr || "").split(",")[0];
-        if (!cidr) continue;
+        // 只扫「确实归这台设备」的网段，避免扫到别人内网
+        const cidr = String(d.lan_cidr || "").split(",").find(c => {
+          const o = (sn2.subnets || []).find(x => x.cidr === c);
+          return !o || o.ownerId === d.id;
+        });
+        if (!cidr) { toast(`${d.name} 没有可独立扫描的网段`, true); continue; }
         try {
           const r = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr }) });
           (r.found || []).forEach(x => all.push(`${x.host}:${x.port}`));
@@ -1288,11 +1294,17 @@ async function viewPublishPage(main) {
 
 /* ---------------- 聚合入口：部署端反代多个源站 ---------------- */
 async function viewSites(main) {
-  const [d, dv] = await Promise.all([
+  const [d, dv, sn] = await Promise.all([
     api("/api/sites").catch(() => ({ sites: [], port: 0, running: false })),
     api("/api/devices").catch(() => ({ devices: [] })),
+    api("/api/subnets").catch(() => ({ subnets: [] })),
   ]);
   d.devices = dv.devices || [];
+  const ownerOf = (cidr) => (sn.subnets || []).find(x => x.cidr === cidr);
+  const ownCidr = (devId, cidrs) => (cidrs || []).find(c => {
+    const o = ownerOf(c);
+    return !o || o.ownerId === devId;
+  }) || "";
   main.innerHTML = `
     <div class="topbar">
       <div><h1>聚合入口</h1><div class="sub">一个域名 → 多个源站（可跨设备、可经网关），按负载或主备转发</div></div>
@@ -1422,12 +1434,16 @@ async function viewSites(main) {
 
   const showHint = () => {
     const opt = devSel2.selectedOptions[0];
+    const devId = devSel2.value;
     const cidrs = (opt?.dataset.lan || "").split(",").filter(Boolean);
     const ips = (opt?.dataset.ip2 || "").split(",").filter(Boolean);
-    const cidr = cidrs[0] || "";
+    const cidr = ownCidr(devId, cidrs);
+    const shadowed = cidrs.find(c => !cidr || c !== cidr);
     hintEl.innerHTML = cidr
       ? `${esc(opt.textContent.trim())} · 本机内网 IP <b>${esc(ips[0] || "—")}</b> · 网段 <b>${esc(cidr)}</b>`
-      : "这台还没上报内网网段（节点同步一次后就会出现）；也可以手动填 IP 扫";
+      : (cidrs.length
+          ? `这台上报的 <b>${esc(cidrs.join(", "))}</b> 已被别的设备（${esc(ownerOf(shadowed)?.ownerName || "更宽的网段")}）覆盖，不再单独扫描；它的服务请用「上报端口」或直接填 mesh 地址`
+          : "这台还没上报内网网段（节点同步一次后就会出现）；也可以手动填 IP 扫");
     // 先展示设备自己上报的监听端口（最准，不漏）
     const reported = String(opt?.dataset.ports || "").split(",").filter(Boolean);
     if (reported.length) {
@@ -1444,8 +1460,10 @@ async function viewSites(main) {
   const scSub = main.querySelector("#scSub");
   if (scSub) scSub.onclick = async () => {
     const out = main.querySelector("#scOut");
-    const cidr = (main.querySelector("#scDev").selectedOptions[0]?.dataset.lan || "").split(",")[0];
-    if (!cidr) return toast("这台还没上报内网网段", true);
+    const opt = main.querySelector("#scDev").selectedOptions[0];
+    const devId = main.querySelector("#scDev").value;
+    const cidr = ownCidr(devId, (opt?.dataset.lan || "").split(",").filter(Boolean));
+    if (!cidr) return toast("这台的网段被别的设备覆盖了，扫了会打到别人的内网 —— 用「上报端口」或手填 mesh 地址", true);
     out.textContent = `扫描 ${cidr} …（/24 最多 254 台，约 10 秒）`;
     try {
       const r = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr, ports: main.querySelector("#scExtra").value }) });
