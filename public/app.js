@@ -1749,7 +1749,7 @@ async function viewSettings(main) {
           <button class="btn ${wg.mode === "custom" ? "" : "primary"}" data-mode="builtin">自动 · 部署端当服务端</button>
           <button class="btn ${wg.mode === "custom" ? "primary" : ""}" data-mode="custom">自定义 · 中继 / OpenWrt / 端口映射</button>
           <button class="btn" id="wgCheck">检测连通性</button>
-          <button class="btn" id="toggleP2P">${S.p2p ? "强制全走控制台（关闭直连）" : "恢复自动：直连优先"}</button>
+          <button class="btn" id="toggleP2P">${S.p2p ? "改回：全部经控制台（推荐）" : "开启 P2P 直连（仅同机房建议）"}</button>
         </div>
         <div id="wgCheckOut"></div>
 
