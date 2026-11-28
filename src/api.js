@@ -165,7 +165,7 @@ function rowMeshIp(r) {
   return r.mesh_ip && String(r.mesh_ip).includes(".");
 }
 
-export function peersForNode(nodeToken, hostHeader) {
+export async function peersForNode(nodeToken, hostHeader) {
   const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
   const self = db.prepare("SELECT * FROM devices d WHERE d.node_token = ?").get(hash);
   if (!self) throw Object.assign(new Error("节点凭据无效"), { status: 401 });
@@ -182,12 +182,23 @@ export function peersForNode(nodeToken, hostHeader) {
   const p2pGlobal = setting("p2p") !== "0";   // 默认直连优先；某台打不通会自动回落（p2p_miss）
   const hubEndpoint = hubEp(hostHeader);
 
+  // 关键：直连地址优先用「控制台内核当前看到的 endpoint」，而不是数据库里可能过期的记录。
+  // 节点重启后 listen-port 会变，数据库里的旧端口会让所有对端打进黑洞（发得出去、收不到回包）。
+  const liveEp = new Map();
+  if (isManaged()) {
+    try {
+      const dump = await wg.dump();
+      for (const p of dump) if (p.endpoint) liveEp.set(p.publicKey, p.endpoint);
+    } catch { /* 读不到就用数据库的 */ }
+  }
+
   const peers = rows
     .filter(r => r.id !== self.id && (p2pGlobal && r.p2p !== 0 ? true : !!rowMeshIp(r)))
     .map(r => {
-      const direct = p2pGlobal && r.p2p !== 0 && r.endpoint
+      const dbEp = r.endpoint
         ? (r.endpoint.includes(":") ? r.endpoint : `${r.endpoint}:${r.wg_port || 51820}`)
         : "";
+      const direct = p2pGlobal && r.p2p !== 0 ? (liveEp.get(r.public_key) || dbEp) : "";
       return {
         name: r.name,
         address: r.mesh_ip,
