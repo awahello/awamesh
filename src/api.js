@@ -231,7 +231,8 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
   // 节点自报的内网网段：面板据此自动推断「哪个源站属于哪台设备」并联动网关
   if (lanCidr !== undefined) {
     const v = String(lanCidr || "").split(",").map(x => x.trim())
-      .filter(x => /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(x)).slice(0, 6).join(",");
+      .map(cidrFromAddr).filter(Boolean).slice(0, 6)
+      .filter((x, i, a) => a.indexOf(x) === i).join(",");
     const before = String(self.lan_cidr || "");
     db.prepare("UPDATE devices SET lan_cidr = ? WHERE id = ?").run(v || null, self.id);
     if (before !== (v || "")) syncAutoGateways().catch(() => {});
@@ -456,6 +457,17 @@ export async function scanPorts(host, extraPorts = []) {
 
 /* ---------- 全自动联动：源站 IP 属于哪台设备 → 自动给它配网关 ---------- */
 
+/** 10.0.0.109/16 → 10.0.0.0/16；已经是网络地址就原样返回 */
+function cidrFromAddr(v) {
+  const m = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(String(v || "").trim());
+  if (!m) return "";
+  const bits = Number(m[2]);
+  if (bits < 1 || bits > 32) return "";
+  const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
+  const net = (ipToInt(m[1]) & mask) >>> 0;
+  return `${[(net >>> 24) & 255, (net >>> 16) & 255, (net >>> 8) & 255, net & 255].join(".")}/${bits}`;
+}
+
 function ipToInt(ip) {
   return String(ip).split(".").reduce((a, b) => (a << 8) + (Number(b) & 255), 0) >>> 0;
 }
@@ -484,16 +496,28 @@ export function normalizeTarget(host) {
 export function effectiveSubnets() {
   const devs = db.prepare("SELECT * FROM devices WHERE revoked_at IS NULL").all();
   const list = [];
+  const ownedIps = [];   // 其它设备自己的地址（mesh / 内网 IP），用来判断"这个网段是不是别人的"
+  for (const d of devs) {
+    String(d.lan_ip || "").split(",").map(x => x.trim()).filter(Boolean).forEach(ip => ownedIps.push({ ip, deviceId: d.id, name: d.name }));
+    if (d.mesh_ip) ownedIps.push({ ip: d.mesh_ip, deviceId: d.id, name: d.name });
+  }
+
   for (const d of devs) {
     const cidrs = [...splitRoutes(d.routes), ...String(d.lan_cidr || "").split(",").map(x => x.trim())];
     for (const c of cidrs.filter(Boolean)) {
       if (!/^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(c)) continue;
-      list.push({ cidr: c, bits: Number(c.split("/")[1]), deviceId: d.id, name: d.name, meshIp: d.mesh_ip });
+      // 这个网段里如果装着**另一台设备自己的 IP**，那它就不是本设备的 LAN（典型：云主机 VCN 和路由器 LAN 撞段）
+      const foreign = ownedIps.find(o => o.deviceId !== d.id && ipInCidr(o.ip, c));
+      if (foreign) {
+        list.push({ cidr: c, bits: Number(c.split("/")[1]), deviceId: d.id, name: d.name, meshIp: d.mesh_ip, shadowedBy: foreign.name, effective: false });
+        continue;
+      }
+      list.push({ cidr: c, bits: Number(c.split("/")[1]), deviceId: d.id, name: d.name, meshIp: d.mesh_ip, effective: true });
     }
   }
   list.sort((a, b) => a.bits - b.bits);
   const out = [];
-  for (const c of list) {
+  for (const c of list.filter(x => x.effective)) {
     if (out.find(x => cidrOverlap(x.cidr, c.cidr))) continue;   // 被更宽的覆盖，跳过
     if (!out.find(x => x.cidr === c.cidr)) out.push(c);
   }

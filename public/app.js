@@ -1126,7 +1126,7 @@ async function viewPublishPage(main) {
   };
 
   prioEls().forEach(el => {
-    el.onchange = () => { rebuildOrder(); refreshPrioOptions(); preview(); };
+    el.onchange = () => { rebuildOrder(); refreshPrioOptions(); preview(); autoDiscover(); };
   });
 
   const collect = () => {
@@ -1165,25 +1165,28 @@ async function viewPublishPage(main) {
     "4) Account ID 在域名概览页右下角可以看到",
   ].join("\n"));
   const disc = main.querySelector("#pvDiscover");
-  if (disc) disc.onclick = async () => {
+  const runDiscover = async () => {
     const dl = main.querySelector("#pvSuggest");
     const picked = order.map(i => list[Number(i)]).filter(Boolean);
-    if (!picked.length) return toast("先选一台设备（主/备）", true);
-    disc.disabled = true; disc.textContent = "发现中…";
+    if (!picked.length) { toast("先选一台设备（主/备）", true); return; }
+    if (disc) { disc.disabled = true; disc.textContent = "发现中…"; }
     const found = [];
     try {
       for (const d of picked) {
-        // 0) 设备自己上报的监听端口（最准，不会漏）
+        // 1) 设备自己上报的监听端口（最准）
         String(d.listen_ports || "").split(",").map(x => x.trim()).filter(Boolean)
-          .forEach(p => found.push(`${d.mesh_ip}:${p}`));
-        // 1) 扫它自己的 mesh 地址上的常见端口
+          .forEach(pt => found.push(`${d.mesh_ip}:${pt}`));
+        // 2) 扫 mesh 地址上的常见端口
         try {
           const r1 = await api("/api/scan", { method: "POST", body: JSON.stringify({ deviceId: d.id }) });
-          (r1.open || []).forEach(p => found.push(`${d.mesh_ip}:${p}`));
+          (r1.open || []).forEach(pt => found.push(`${d.mesh_ip}:${pt}`));
         } catch { /* ignore */ }
-        // 2) 有内网网段的，扫 /24 一次
-        const cidr = String(d.lan_cidr || "").split(",")[0];
-        if (cidr && /\/24$/.test(cidr)) {
+        // 3) 只扫「确实归这台」的网段
+        const cidr = String(d.lan_cidr || "").split(",").find(c => {
+          const o = (sn2.subnets || []).find(x => x.cidr === c);
+          return !o || o.ownerId === d.id;
+        });
+        if (cidr) {
           try {
             const r2 = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr }) });
             (r2.found || []).forEach(x => found.push(`${x.host}:${x.port}`));
@@ -1192,33 +1195,42 @@ async function viewPublishPage(main) {
       }
       const uniq = [...new Set(found)];
       dl.innerHTML = uniq.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
-      // 选到 "host:port" 时自动拆成地址 + 端口两栏
-      main.querySelectorAll(".pvIp").forEach(inp => {
-        inp.oninput = () => {
-          const v = inp.value.trim();
-          if (v.includes(":")) {
-            const [h, pt] = v.split(":");
-            inp.value = h;
-            const portEl = main.querySelector(`.pvPort[data-i="${inp.dataset.i}"]`);
-            if (portEl && pt) portEl.value = pt;
-            preview();
-          }
-        };
-      });
-      toast(uniq.length ? `发现 ${uniq.length} 个服务，点地址框会看到候选` : "没发现服务");
-    } finally { disc.disabled = false; disc.textContent = "自动发现服务"; }
+      const box = main.querySelector("#pvFound");
+      if (box) {
+        box.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">发现 ${uniq.length} 个服务，点一下填进「主」那行：</div><div id="pvChipsA"></div>`;
+        renderChips(box.querySelector("#pvChipsA"), uniq, (hp) => {
+          const [h, pt] = String(hp).split(":");
+          const firstIdx = order[0] ?? "0";
+          const ipEl = main.querySelector(`.pvIp[data-i="${firstIdx}"]`);
+          const portEl = main.querySelector(`.pvPort[data-i="${firstIdx}"]`);
+          if (ipEl) ipEl.value = h;
+          if (portEl && pt) portEl.value = pt;
+          preview();
+          toast("已填入 " + hp);
+        });
+      }
+      toast(uniq.length ? `发现 ${uniq.length} 个服务` : "没发现服务");
+    } finally { if (disc) { disc.disabled = false; disc.textContent = "自动发现服务"; } }
+  };
+  if (disc) disc.onclick = runDiscover;
+
+  // 选了设备就自动发现一次（和聚合入口一致）
+  let discovered = "";
+  const autoDiscover = () => {
+    const key = order.join(",");
+    if (!key || key === discovered) return;
+    discovered = key;
+    runDiscover();
   };
 
   const scanLan = main.querySelector("#pvScanLan");
   if (scanLan) scanLan.onclick = async () => {
     const picked = order.map(i => list[Number(i)]).filter(Boolean);
     if (!picked.length) return toast("先选一台设备", true);
-    const dl = main.querySelector("#pvSuggest");
-    const all = [];
     scanLan.disabled = true; scanLan.textContent = "扫描中…";
+    const all = [];
     try {
       for (const d of picked) {
-        // 只扫「确实归这台设备」的网段，避免扫到别人内网
         const cidr = String(d.lan_cidr || "").split(",").find(c => {
           const o = (sn2.subnets || []).find(x => x.cidr === c);
           return !o || o.ownerId === d.id;
@@ -1230,7 +1242,6 @@ async function viewPublishPage(main) {
         } catch (e) { toast(e.message, true); }
       }
       const uniq = [...new Set(all)];
-      dl.innerHTML = uniq.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
       const box = main.querySelector("#pvFound");
       if (box) {
         box.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">内网发现 ${uniq.length} 个服务，点一下填入：</div><div id="pvChips"></div>`;
@@ -1439,10 +1450,11 @@ async function viewSites(main) {
     const ips = (opt?.dataset.ip2 || "").split(",").filter(Boolean);
     const cidr = ownCidr(devId, cidrs);
     const shadowed = cidrs.find(c => !cidr || c !== cidr);
+    const shadowInfo = shadowed ? ownerOf(shadowed) : null;
     hintEl.innerHTML = cidr
       ? `${esc(opt.textContent.trim())} · 本机内网 IP <b>${esc(ips[0] || "—")}</b> · 网段 <b>${esc(cidr)}</b>`
       : (cidrs.length
-          ? `这台上报的 <b>${esc(cidrs.join(", "))}</b> 已被别的设备（${esc(ownerOf(shadowed)?.ownerName || "更宽的网段")}）覆盖，不再单独扫描；它的服务请用「上报端口」或直接填 mesh 地址`
+          ? `这台上报的 <b>${esc(cidrs.join(", "))}</b> 里装着别的设备（${esc(shadowInfo?.ownerName || "另一台")}），说明是撞段的云内网 / VCN，<b>不扫</b>；这台的服服务请用「上报端口」或直接用它的 mesh 地址`
           : "这台还没上报内网网段（节点同步一次后就会出现）；也可以手动填 IP 扫");
     // 先展示设备自己上报的监听端口（最准，不漏）
     const reported = String(opt?.dataset.ports || "").split(",").filter(Boolean);
