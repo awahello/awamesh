@@ -984,6 +984,30 @@ function guideBox({ title, steps, notes = [], href, hrefText }) {
 
 
 /* ---------------- 发布服务（独立页：可跨设备选目标做负载/主备） ---------------- */
+
+/** 分页渲染结果芯片：超过 perPage 条就显示上一页/下一页 */
+function renderChips(el, items, onClick, perPage = 30) {
+  if (!items.length) { el.innerHTML = '<span class="dim">没有结果</span>'; return; }
+  let page = 0;
+  const pages = Math.ceil(items.length / perPage);
+  const draw = () => {
+    const slice = items.slice(page * perPage, (page + 1) * perPage);
+    el.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:5px">${slice.map((x, i) =>
+        `<button class="btn sm" data-idx="${page * perPage + i}">${esc(x.label || x)}</button>`).join("")}</div>
+      ${pages > 1 ? `<div style="display:flex;gap:8px;align-items:center;margin-top:6px;font-size:11px">
+        <button class="btn sm" data-pg="-1" ${page === 0 ? "disabled" : ""}>上一页</button>
+        <span class="dim">第 ${page + 1} / ${pages} 页 · 共 ${items.length} 个</span>
+        <button class="btn sm" data-pg="1" ${page === pages - 1 ? "disabled" : ""}>下一页</button>
+      </div>` : `<div class="dim" style="font-size:11px;margin-top:4px">共 ${items.length} 个</div>`}`;
+    el.querySelectorAll("[data-idx]").forEach(b => { b.onclick = () => onClick(items[Number(b.dataset.idx)]); });
+    el.querySelectorAll("[data-pg]").forEach(b => {
+      b.onclick = () => { page = Math.max(0, Math.min(pages - 1, page + Number(b.dataset.pg))); draw(); };
+    });
+  };
+  draw();
+}
+
 async function viewPublishPage(main) {
   const [devs, zones, tun] = await Promise.all([
     api("/api/devices").catch(() => ({ devices: [] })),
@@ -1057,6 +1081,7 @@ async function viewPublishPage(main) {
         <button class="btn" id="pvScanLan">扫整个内网</button>
         <datalist id="pvSuggest"></datalist>
       </div>
+      <div id="pvFound" style="margin-top:8px"></div>
       <div id="pvOut"></div>
     </div>
 
@@ -1200,6 +1225,20 @@ async function viewPublishPage(main) {
       }
       const uniq = [...new Set(all)];
       dl.innerHTML = uniq.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+      const box = main.querySelector("#pvFound");
+      if (box) {
+        box.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">内网发现 ${uniq.length} 个服务，点一下填入：</div><div id="pvChips"></div>`;
+        renderChips(box.querySelector("#pvChips"), uniq, (hp) => {
+          const [h, pt] = String(hp).split(":");
+          const firstIdx = order[0] ?? "0";
+          const ipEl = main.querySelector(`.pvIp[data-i="${firstIdx}"]`);
+          const portEl = main.querySelector(`.pvPort[data-i="${firstIdx}"]`);
+          if (ipEl) ipEl.value = h;
+          if (portEl && pt) portEl.value = pt;
+          preview();
+          toast("已填入 " + hp);
+        });
+      }
       toast(uniq.length ? `内网发现 ${uniq.length} 个服务` : "内网没扫到服务");
     } finally { scanLan.disabled = false; scanLan.textContent = "扫整个内网"; }
   };
@@ -1352,19 +1391,21 @@ async function viewSites(main) {
   const devSel2 = main.querySelector("#scDev");
   const foundCache = new Map();
 
+  const addSource = (hostPort) => {
+    stRows = stRows.filter(x => x.trim());
+    stRows.push(hostPort);
+    if (!stRows.length) stRows = [""];
+    stRender();
+    toast("已加入 " + hostPort);
+  };
+
   const renderFound = (cidr, found) => {
     const out = main.querySelector("#scOut");
     if (!found.length) { out.textContent = `${cidr} 没扫到常见服务（可填额外端口再扫）`; return; }
-    out.innerHTML = `${cidr} 发现 ${found.length} 个服务，点一下就加为源站：<br>` +
-      found.map(x => `<button class="btn sm" data-host="${esc(x.host)}" data-port="${x.port}" style="margin:3px 5px 3px 0">${esc(x.host)}:${x.port}</button>`).join("");
-    out.querySelectorAll("[data-host]").forEach(b => {
-      b.onclick = () => {
-        stRows = stRows.filter(x => x.trim());
-        stRows.push(`${b.dataset.host}:${b.dataset.port}`);
-        if (!stRows.length) stRows = [""];
-        stRender(); toast("已加入 " + b.textContent);
-      };
-    });
+    out.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">${esc(cidr)} 发现 ${found.length} 个服务，点一下加为源站：</div><div id="scChips"></div>`;
+    renderChips(out.querySelector("#scChips"),
+      found.map(x => ({ label: `${x.host}:${x.port}`, host: x.host, port: x.port })),
+      (x) => addSource(`${x.host}:${x.port}`));
   };
 
   const autoScan = async (cidr, extra) => {
@@ -1391,16 +1432,10 @@ async function viewSites(main) {
     const reported = String(opt?.dataset.ports || "").split(",").filter(Boolean);
     if (reported.length) {
       const out = main.querySelector("#scOut");
-      out.innerHTML = `该设备上报的监听端口（点一下加为源站）：<br>` +
-        reported.map(p => `<button class="btn sm" data-host="${esc(ips[0] || "")}" data-port="${p}" style="margin:3px 5px 3px 0">${esc(ips[0] || "")}:${p}</button>`).join("");
-      out.querySelectorAll("[data-host]").forEach(b => {
-        b.onclick = () => {
-          stRows = stRows.filter(x => x.trim());
-          stRows.push(`${b.dataset.host}:${b.dataset.port}`);
-          if (!stRows.length) stRows = [""];
-          stRender(); toast("已加入 " + b.textContent);
-        };
-      });
+      out.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">该设备上报的监听端口（点一下加为源站）：</div><div id="scChipsRep"></div>`;
+      renderChips(out.querySelector("#scChipsRep"),
+        reported.map(p => ({ label: `${ips[0] || ""}:${p}`, host: ips[0] || "", port: p })),
+        (x) => addSource(`${x.host}:${x.port}`));
     }
     if (cidr) autoScan(cidr, (main.querySelector("#scExtra").value || "").trim());
   };
