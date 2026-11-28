@@ -729,7 +729,7 @@ function peersInner() {
     "PUBIP=\"$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)\"",
     "TSIP=\"$(tailscale ip -4 2>/dev/null | head -1)\"",
     "# 内网网段：排除 mesh 自身、链路本地、容器网桥",
-    "LAN=\"$(ip -4 route 2>/dev/null | awk '/scope link/ && $1 !~ /^10\\.88\\./ && $1 !~ /^169\\.254\\./ && $3 !~ /^(docker|br-|veth|cni|virbr)/ {printf \"%s,\", $1}' | sed 's/,$//')\"",
+    "LAN=\"$(ip -4 route 2>/dev/null | awk '/scope link/ && $1 !~ /^10\\.88\\./ && $1 !~ /^169\\.254\\./ && $3 ~ /^(br-|bridge|lan|wlan)/ {printf \"%s,\", $1}' | sed 's/,$//')\"",
     "# 本机内网地址：排除 mesh 与链路本地，面板直接展示",
     "LANIP=\"$(ip -4 addr show scope global 2>/dev/null | awk '/inet / {split($2,a,\"/\"); if (a[1] !~ /^10\\.88\\./ && a[1] !~ /^169\\.254\\./) printf \"%s,\", a[1]}' | sed 's/,$//')\"",
     "PORT=\"$(wg show \"$IFACE\" listen-port 2>/dev/null || echo 51820)\"",
