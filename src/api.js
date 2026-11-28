@@ -506,12 +506,6 @@ export function effectiveSubnets() {
     const cidrs = [...splitRoutes(d.routes), ...String(d.lan_cidr || "").split(",").map(x => x.trim())];
     for (const c of cidrs.filter(Boolean)) {
       if (!/^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(c)) continue;
-      // 这个网段里如果装着**另一台设备自己的 IP**，那它就不是本设备的 LAN（典型：云主机 VCN 和路由器 LAN 撞段）
-      const foreign = ownedIps.find(o => o.deviceId !== d.id && ipInCidr(o.ip, c));
-      if (foreign) {
-        list.push({ cidr: c, bits: Number(c.split("/")[1]), deviceId: d.id, name: d.name, meshIp: d.mesh_ip, shadowedBy: foreign.name, effective: false });
-        continue;
-      }
       list.push({ cidr: c, bits: Number(c.split("/")[1]), deviceId: d.id, name: d.name, meshIp: d.mesh_ip, effective: true });
     }
   }
@@ -522,7 +516,7 @@ export function effectiveSubnets() {
     if (!out.find(x => x.cidr === c.cidr)) out.push(c);
   }
   // 补充：每个 CIDR 的「实际归属」
-  const all = list.map(c => {
+  const all = list.filter(c => c.effective !== false).map(c => {
     const owner = out.find(x => cidrOverlap(x.cidr, c.cidr));
     return { ...c, effective: owner ? owner.cidr : c.cidr, ownerId: owner ? owner.deviceId : c.deviceId, ownerName: owner ? owner.name : c.name };
   });
