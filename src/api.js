@@ -1742,7 +1742,7 @@ ingress:
       "fi",
       "# 上一次可能被 Ctrl-C 打断，留下 NoState 残留：先登出（失败无所谓）",
       "tailscale logout >/dev/null 2>&1 || true",
-      `timeout 60 tailscale up --authkey '${p.authkey}' --hostname '${host}'${loginArg} --accept-routes --reset \\`,
+      `timeout 45 tailscale up --timeout=20s --authkey '${p.authkey}' --hostname '${host}'${loginArg} --accept-routes --reset \\`,
       ...diag,
       "echo '✓ 已加入 tailnet：'$(tailscale ip -4 | head -1)",
     ].join("\n");
@@ -1752,7 +1752,7 @@ ingress:
       "opkg update && opkg install tailscale",
       "/etc/init.d/tailscale enable && /etc/init.d/tailscale start",
       "tailscale logout >/dev/null 2>&1 || true",
-      `timeout 60 tailscale up --authkey '${p.authkey}' --hostname '${host}'${loginArg} --accept-routes --netfilter-mode=off --reset \\`,
+      `timeout 45 tailscale up --timeout=20s --authkey '${p.authkey}' --hostname '${host}'${loginArg} --accept-routes --netfilter-mode=off --reset \\`,
       ...diag,
       "echo '✓ '$(tailscale ip -4 | head -1)",
     ].join("\n");

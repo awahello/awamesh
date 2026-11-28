@@ -2276,7 +2276,7 @@ async function openDeploy(dev) {
         const t = await api(`/api/devices/${encodeURIComponent(dev.id)}/ts-command`, { method: "POST", body: "{}" });
         mask.querySelector("#winBox").innerHTML = `
           <div style="display:flex;align-items:center;gap:8px;margin-top:10px">
-            <span class="dim" style="font-size:11px">通用（Linux / Debian / 群晖）：没装会自动装，再 up；45 秒超时，卡住会打印诊断</span>
+            <span class="dim" style="font-size:11px">通用（Linux / Debian / 群晖）：没装会自动装；up 内部 20 秒、外层 45 秒双超时，卡住会打印诊断</span>
             <span style="flex:1"></span>
             <button class="btn sm" data-copy="ts1">复制</button>
           </div>
@@ -2287,7 +2287,10 @@ async function openDeploy(dev) {
             <button class="btn sm" data-copy="ts2">复制</button>
           </div>
           <div class="code block" id="tsCmd2" style="max-height:180px">${esc(t.openwrt)}</div>
-          <div class="dim" style="font-size:11px">主机名 <b>${esc(t.hostname)}</b>（Tailscale 只接受小写字母/数字/连字符）· ${t.installed ? "当前已上报：" + esc(t.tsIp) : "当前还没有上报 Tailscale 地址"}</div>`;
+          <div class="dim" style="font-size:11px">主机名 <b>${esc(t.hostname)}</b>（Tailscale 只接受小写字母/数字/连字符）· ${t.installed ? "当前已上报：" + esc(t.tsIp) : "当前还没有上报 Tailscale 地址"}</div>
+          <div class="dim" style="font-size:11px;margin-top:6px;color:var(--warn)">
+            提示：国内网络下 controlplane.tailscale.com 常不可达，up 会一直等。若两次都超时，说明这条路走不通 —— 直接用「中继节点」的 derper（你已经在 22-11-5-2340 装好了），或改用 frp 借端口。
+          </div>`;
         const copy = async (id) => {
           const text = mask.querySelector("#" + id).textContent;
           try { await navigator.clipboard.writeText(text); toast("已复制"); }
