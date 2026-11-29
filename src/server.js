@@ -251,7 +251,16 @@ if [ -n "\${NODETOKEN:-}" ]; then
   chmod 600 /etc/wireguard/awa.token
   cat > "$BINDIR/awa-peers" <<'PEERS'
 ${peersInner()}
+
 PEERS
+
+# 写完立刻做语法检查：脚本坏了就别装，直接报错（避免装上一个跑不起来的版本）
+if ! sh -n "$BINDIR/awa-peers" 2>/tmp/awa-syntax.err; then
+  echo "✗ 生成的 awa-peers 有语法错误，已中止安装：" >&2
+  sed -n '1,3p' /tmp/awa-syntax.err >&2
+  rm -f "$BINDIR/awa-peers"
+  exit 1
+fi
   if sed --version >/dev/null 2>&1; then
     sed -i "s#@@SERVER@@#$SERVER#g" "$BINDIR/awa-peers"
   else
@@ -543,6 +552,15 @@ const server = http.createServer(async (req, res) => {
         `[ "$FWD" = 1 ] && { sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true; }`,
         `if [ "$FWD" = 1 ] && command -v iptables >/dev/null 2>&1; then`,
         `  iptables -C FORWARD -i "$IFACE" -o "$IFACE" -j ACCEPT 2>/dev/null || iptables -I FORWARD -i "$IFACE" -o "$IFACE" -j ACCEPT 2>/dev/null || true`,
+        `fi`,
+        `# 有透明代理（OpenClash/mihomo 等）时给 WG 打标记并走独立路由表，避免 UDP 被 TPROXY 抓走`,
+        `if command -v pgrep >/dev/null 2>&1 && pgrep -f "clash|mihomo|sing-box|xray" >/dev/null 2>&1; then`,
+        `  WDEV="$(ip route show default 2>/dev/null | awk '/^default/ {print $5; exit}')"`,
+        `  if [ -n "$WDEV" ]; then`,
+        `    wg set "$IFACE" fwmark 0x8000 2>/dev/null || true`,
+        `    ip rule add fwmark 0x8000 table 100 priority 100 2>/dev/null || true`,
+        `    ip route replace default dev "$WDEV" table 100 2>/dev/null || true`,
+        `  fi`,
         `fi`,
       ];
       for (const x of data.peers) {
@@ -950,6 +968,7 @@ function peersInner() {
     "    echo \"awamesh: 请回面板用【当前】设备的「部署」重新生成命令再跑一次\" >&2",
     "    echo \"$(date) 401 unauthorized\" >> /var/log/awa-peers.log 2>/dev/null || true",
     "    exit 0",
+    "    ;;",
     "  *)",
     "    echo \"$(date) state HTTP=$CODE（非 200/401，多为代理或网关拦截）\" >> /var/log/awa-peers.log 2>/dev/null || true",
     "    exit 0",
@@ -962,6 +981,7 @@ function peersInner() {
     "SCANSH=\"\$(http_get \"\$SERVER/api/join/scan\" 2>/dev/null || true)\"",
     "case \"\$SCANSH\" in",
     "  *'#!/bin/sh'*) printf '%s' \"\$SCANSH\" > /tmp/awa-scan.sh; sh /tmp/awa-scan.sh >/dev/null 2>&1 || true ;;",
+    "esac",
     "",
     "# 领取运维任务（一键安装等）",
     "TASKSH=\"$(http_get \"$SERVER/api/join/task\" 2>/dev/null || true)\"",
@@ -975,7 +995,6 @@ function peersInner() {
     "      http_post \"$SERVER/api/join/task-result\" \"{\\\"id\\\":\\\"$TID\\\",\\\"output\\\":\\\"$SAFE\\\"}\" >/dev/null 2>&1 || true",
     "    fi",
     "    ;;",
-    "esac",
     "esac",
   ].join("\n");
 }

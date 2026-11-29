@@ -419,6 +419,13 @@ while read -r kind a b c _rest; do
   fi
 done
 PEERS
+
+# 写完做语法检查：坏了就别装
+if ! sh -n "$BINDIR/awa-peers" 2>/tmp/awa-syntax.err; then
+  echo "✗ 生成的 awa-peers 有语法错误，已中止" >&2
+  sed -n '1,3p' /tmp/awa-syntax.err >&2
+  exit 1
+fi
 printf '%s' "$IFACE" > /etc/wireguard/awa.iface
 chmod +x "$BINDIR/awa-peers"
 

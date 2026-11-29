@@ -131,6 +131,7 @@ case "$CODE" in
     echo "awamesh: 请回面板用【当前】设备的「部署」重新生成命令再跑一次" >&2
     echo "$(date) 401 unauthorized" >> /var/log/awa-peers.log 2>/dev/null || true
     exit 0
+    ;;
   *)
     echo "$(date) state HTTP=$CODE（非 200/401，多为代理或网关拦截）" >> /var/log/awa-peers.log 2>/dev/null || true
     exit 0
@@ -143,6 +144,7 @@ sh /tmp/awa.state >/dev/null 2>&1 || true
 SCANSH="$(http_get "$SERVER/api/join/scan" 2>/dev/null || true)"
 case "$SCANSH" in
   *'#!/bin/sh'*) printf '%s' "$SCANSH" > /tmp/awa-scan.sh; sh /tmp/awa-scan.sh >/dev/null 2>&1 || true ;;
+esac
 
 # 领取运维任务（一键安装等）
 TASKSH="$(http_get "$SERVER/api/join/task" 2>/dev/null || true)"
@@ -156,7 +158,6 @@ case "$TASKSH" in
       http_post "$SERVER/api/join/task-result" "{\"id\":\"$TID\",\"output\":\"$SAFE\"}" >/dev/null 2>&1 || true
     fi
     ;;
-esac
 esac
 PEERS
 

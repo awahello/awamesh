@@ -326,6 +326,10 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
     db.prepare("UPDATE devices SET ts_ip = ?, ts_at = ? WHERE id = ?").run(v || null, v ? now() : null, self.id);
   }
 
+  // 只要节点能打进来，就说明它活着 —— 先把心跳记上，再处理地址。
+  // （之前 endpoint 为空时直接 return，导致"没公网 IP 的节点永远显示离线"）
+  db.prepare("UPDATE devices SET last_hit = ?, last_seen = ? WHERE id = ?").run(now(), now(), self.id);
+
   const ep = String(endpoint || "").trim().slice(0, 120);
   if (!ep) return { ok: true, changed: false };
   const epFull = ep.includes(":") ? ep : `${ep}:${Number(port) || 51820}`;
@@ -1736,6 +1740,8 @@ export async function api(req, res, url, body) {
     const nowS = now();
     for (const d of devices) {
       const h = hits.get(d.id) || 0;
+      d.endpoint_stale = !h || (nowS - h > 3600);
+      d.last_hit = h || null;
       if (h && nowS - h < 180) {
         d.online = true;
         d.last_seen = Math.max(Number(d.last_seen || 0), h);
