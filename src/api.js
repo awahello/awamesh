@@ -2122,7 +2122,24 @@ ingress:
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
           .run(rid, dev.name + " · 中继", "由设备兼任", "", addr, port, "public", 0, 0, "unknown", 1, null, 0, "derp", dev.id);
       }
-      addEvent("relay", `${dev.name} 兼任中继（DERP ${addr}:${port}）`, dev.id);
+      // 顺手把它设成 WG 入口（借出 51821/udp）并下发 frps 安装任务，做到「勾一下就自动接好」
+      const borrowPort = 51821;
+      db.prepare("UPDATE relays SET borrow_port = ? WHERE id = ?").run(borrowPort, rid);
+      if (dev.endpoint) {
+        const script = [
+          "#!/bin/sh",
+          `PORT=${borrowPort}`,
+          "command -v docker >/dev/null 2>&1 || { echo '没有 docker，跳过'; exit 0; }",
+          "docker rm -f awa-frps >/dev/null 2>&1 || true",
+          "mkdir -p /etc/frp",
+          "printf 'bindPort = 7000\\n' > /etc/frp/frps.toml",
+          `docker run -d --name awa-frps --restart unless-stopped -p 7000:7000 -p \${PORT}:\${PORT}/udp \\`,
+          "  -v /etc/frp/frps.toml:/etc/frp/frps.toml snowdreamtech/frps:latest -c /etc/frp/frps.toml",
+          "sleep 2; docker ps --filter name=awa-frps --format '{{.Status}}'",
+        ].join("\n");
+        enqueueTask(dev.id, `自动安装 frps（WG 入口 ${addr}:${borrowPort}）`, script);
+      }
+      addEvent("relay", `${dev.name} 兼任中继（DERP ${addr}:${port}，WG 入口 ${addr}:${borrowPort}）`, dev.id);
     } else {
       try { db.prepare("DELETE FROM relays WHERE id = ?").run(rid); } catch { /* ignore */ }
     }
