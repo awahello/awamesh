@@ -1456,10 +1456,11 @@ async function viewSites(main) {
   };
 
   let lastNote = "";
+  let lastPorts = 0;
   const renderFound = (cidr, found) => {
     const out = main.querySelector("#scOut");
     if (!found.length) { out.textContent = `${cidr} 没扫到常见服务（可填额外端口再扫）`; return; }
-    out.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">${esc(lastNote || cidr)} 发现 ${found.length} 个服务，点一下加为源站：</div><div id="scChips"></div>`;
+    out.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">${esc(lastNote || cidr)}${lastPorts ? " · 扫了 " + lastPorts + " 个端口" : ""} 发现 ${found.length} 个服务，点一下加为源站：</div><div id="scChips"></div>`;
     renderChips(out.querySelector("#scChips"),
       found.map(x => ({ label: `${x.host}:${x.port}`, host: x.host, port: x.port })),
       (x) => addSource(`${x.host}:${x.port}`));
@@ -1474,6 +1475,7 @@ async function viewSites(main) {
       const focus = (main.querySelector("#scIp").value.trim() || (devSel2.selectedOptions[0]?.dataset.ip2 || "").split(",")[0]);
       const r = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr, ports: extra, focus }) });
       lastNote = r.note || cidr;
+      lastPorts = r.ports || 0;
       foundCache.set(cidr + "|" + extra, r.found);
       renderFound(cidr, r.found);
     } catch (e) { out.textContent = e.message; }

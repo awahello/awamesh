@@ -479,10 +479,11 @@ export async function scanSubnet(cidr, ports, focusIp) {
       .find(d => String(d.lan_ip || "").split(",").includes(focusIp) || d.mesh_ip === focusIp);
     return own ? String(own.listen_ports || "").split(",").map(Number).filter(Boolean) : [];
   })();
-  const plist = [...new Set([
-    ...(ports && ports.length ? ports : [22, 80, 443, 3000, 5000, 8000, 8080, 8443, 9000, 9090, 5244]),
-    ...reported,
-  ].map(Number).filter(Boolean))];
+  const DEFAULTS = [22, 80, 81, 443, 888, 1880, 3000, 3306, 5000, 5001, 5432, 6379,
+    8000, 8080, 8081, 8088, 8090, 8096, 8123, 8443, 8888, 9000, 9001, 9090, 9091,
+    9443, 10000, 32400, 41399, 5244];
+  // 额外端口是「追加」，不是「替换」——之前写反了，填了 65000 就只扫 65000
+  const plist = [...new Set([...DEFAULTS, ...(ports || []), ...reported].map(Number).filter(Boolean))];
   const hosts = [];
   for (let i = 1; i <= 254; i++) hosts.push(`${target3}.${i}`);
 
@@ -490,7 +491,7 @@ export async function scanSubnet(cidr, ports, focusIp) {
     const sock = new net.Socket();
     let done = false;
     const fin = (ok) => { if (done) return; done = true; try { sock.destroy(); } catch { /* ignore */ } resolve(ok ? { host, port } : null); };
-    sock.setTimeout(400);
+    sock.setTimeout(600);
     sock.once("connect", () => fin(true));
     sock.once("timeout", () => fin(false));
     sock.once("error", () => fin(false));
@@ -510,7 +511,7 @@ export async function scanSubnet(cidr, ports, focusIp) {
   };
   await Promise.all(Array.from({ length: 40 }, worker));
   found.sort((a, b) => (a.host < b.host ? -1 : a.host > b.host ? 1 : a.port - b.port));
-  return { cidr, scanned: `${target3}.0/24`, scannedCount: tasks.length, note, found };
+  return { cidr, scanned: `${target3}.0/24`, scannedCount: tasks.length, ports: plist.length, note, found };
 }
 
 /** 从部署端扫某台设备（或任意内网 IP）上开着的常见端口，方便挑源站 */
