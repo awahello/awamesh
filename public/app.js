@@ -642,6 +642,7 @@ async function viewRelays(main) {
             <button class="btn sm" data-relay="${esc(r.id)}" data-op="toggle">${r.enabled ? "从地图摘除" : "启用"}</button>
             <button class="btn sm" data-relay="${esc(r.id)}" data-op="vis">${r.visibility === "private" ? "改为公网" : "改为仅内网"}</button>
             ${r.kind === "builtin" ? "" : `<button class="btn sm" data-relay="${esc(r.id)}" data-op="cmd">接入命令</button>
+            <button class="btn sm" data-relay="${esc(r.id)}" data-op="borrow">借它当 WG 入口</button>
             <button class="btn sm danger" data-relay="${esc(r.id)}" data-op="del">删除</button>`}
           </div>
         </div>`).join("")}
@@ -671,6 +672,21 @@ async function viewRelays(main) {
           await api(`/api/relays/${encodeURIComponent(r.id)}/delete`, { method: "POST", body: "{}" });
           toast("已删除");
           renderView();
+          return;
+        }
+        if (b.dataset.op === "borrow") {
+          const bg = await api(`/api/relays/${encodeURIComponent(r.id)}/wg-borrow`, { method: "POST", body: "{}" });
+          const { mask } = openModal(`<div class="modal" style="width:min(760px,100%)">
+            <h3>把 WG 入口借到 ${esc(bg.relay)}</h3>
+            <div class="sub">控制台没有公网 IP 时，用这台有公网的机器转发 UDP 51820；节点最终连 ${esc(bg.endpoint)}</div>
+            <div class="dim" style="font-size:11px;margin-top:8px">① 在中继机上执行</div>
+            <div class="code block" style="max-height:170px">${esc(bg.frps)}</div>
+            <div class="dim" style="font-size:11px;margin-top:8px">② 在控制台这台机器上执行</div>
+            <div class="code block" style="max-height:170px">${esc(bg.frpc)}</div>
+            <div class="dim" style="font-size:11px;margin-top:8px">${esc(bg.next)}</div>
+            <div class="modal-actions"><button class="btn" data-act="close">关闭</button></div>
+          </div>`);
+          void mask;
           return;
         }
         if (b.dataset.op === "cmd") {

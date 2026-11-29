@@ -2593,6 +2593,52 @@ ingress:
     return { ok: true, id };
   }
 
+
+    // 借端口：控制台没有公网 IP 时，把 WG 的 UDP 51820 借到有公网的中继机上
+    if (seg[0] === "relays" && seg[2] === "wg-borrow" && method === "POST") {
+      const row = db.prepare("SELECT * FROM relays WHERE id = ?").get(seg[1]);
+      if (!row) throw new Error("中继不存在");
+      const host = String(row.addr || "").trim();
+      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && !host.includes(".")) {
+        throw new Error("这台中继没有公网地址，先在中继节点里填 addr");
+      }
+      const remotePort = Number(body?.port) || 51821;
+      const frps = [
+        "# 在中继机（有公网 IP）上执行：开 frps 并放行 UDP",
+        "mkdir -p /etc/frp && cat >/etc/frp/frps.toml <<'EOF'",
+        `bindPort = 7000`,
+        "EOF",
+        "docker rm -f awa-frps >/dev/null 2>&1 || true",
+        `docker run -d --name awa-frps --restart unless-stopped -p 7000:7000 -p ${remotePort}:${remotePort}/udp \\`,
+        "  -v /etc/frp/frps.toml:/etc/frp/frps.toml snowdreamtech/frps:latest -c /etc/frp/frps.toml",
+      ].join("\n");
+
+      const frpc = [
+        "# 在控制台这台机器上执行（它没有公网 IP 时用）",
+        "mkdir -p /etc/frp && cat >/etc/frp/frpc.toml <<'EOF'",
+        `serverAddr = "${host}"`,
+        "serverPort = 7000",
+        "",
+        "[[proxies]]",
+        'name = "wg"',
+        'type = "udp"',
+        'localIP = "127.0.0.1"',
+        "localPort = 51820",
+        `remotePort = ${remotePort}`,
+        "EOF",
+        "docker rm -f awa-frpc >/dev/null 2>&1 || true",
+        "docker run -d --name awa-frpc --restart unless-stopped --network host \\",
+        "  -v /etc/frp/frpc.toml:/etc/frp/frpc.toml snowdreamtech/frpc:latest -c /etc/frp/frpc.toml",
+      ].join("\n");
+
+      return {
+        relay: row.name,
+        endpoint: `${host}:${remotePort}`,
+        frps, frpc,
+        next: `然后在「设置 → WireGuard 服务端」把 Endpoint 改成 ${host}:${remotePort}，各节点同步一次即可`,
+      };
+    }
+
   if (url.pathname === "/api/relays/probe" && method === "POST") {
     if (typeof globalThis.__awaProbeRelays !== "function") throw new Error("探测未就绪");
     await globalThis.__awaProbeRelays();
