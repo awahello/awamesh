@@ -1356,6 +1356,7 @@ async function viewPublishPage(main) {
 
 /* ---------------- 聚合入口：部署端反代多个源站 ---------------- */
 async function viewSites(main) {
+  let scanSeq = 0;   // 切设备时作废在途扫描
   const [d, dv, sn] = await Promise.all([
     api("/api/sites").catch(() => ({ sites: [], port: 0, running: false })),
     api("/api/devices").catch(() => ({ devices: [] })),
@@ -1486,12 +1487,14 @@ async function viewSites(main) {
 
   const autoScan = async (cidr, extra) => {
     if (!cidr) return;
+    const my = scanSeq;
     if (foundCache.has(cidr + "|" + extra)) return renderFound(cidr, foundCache.get(cidr + "|" + extra));
     const out = main.querySelector("#scOut");
     out.textContent = `正在自动发现 ${cidr} 里的服务…（约 10 秒）`;
     try {
       const focus = (main.querySelector("#scIp").value.trim() || (devSel2.selectedOptions[0]?.dataset.ip2 || "").split(",")[0]);
       const r = await api("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr, ports: extra, focus }) });
+      if (my !== scanSeq) return;   // 已经切到别的设备，丢弃这次结果
       lastNote = r.note || cidr;
       lastPorts = r.ports || 0;
       foundCache.set(cidr + "|" + extra, r.found);
@@ -1500,6 +1503,9 @@ async function viewSites(main) {
   };
 
   const showHint = () => {
+    scanSeq++;
+    const outEl = main.querySelector("#scOut");
+    if (outEl) outEl.textContent = "";
     const opt = devSel2.selectedOptions[0];
     const devId = devSel2.value;
     const cidrs = (opt?.dataset.lan || "").split(",").filter(Boolean);
