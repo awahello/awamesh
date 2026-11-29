@@ -109,6 +109,22 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 17：多角色/多功能共存，互不破坏（0.31.7）----
+  const dX = await req("/api/devices", { method: "POST", body: JSON.stringify({ name: "allin1" }) });
+  const depX = await req(`/api/devices/${dX.body.id}/deploy`, { method: "POST", body: "{}" });
+  await fetch(BASE + "/api/join/hit", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${depX.body.token}` },
+    body: JSON.stringify({ endpoint: "9.9.9.9:51820", lan: "10.0.0.109/16", lanip: "10.0.0.109", ports: "80" }),
+  });
+  await req(`/api/devices/${dX.body.id}/roles`, { method: "POST", body: JSON.stringify({ roles: ["node", "relay", "gateway", "hub"], routes: ["10.0.0.0/16"] }) });
+  const dx = (await req("/api/devices")).body.devices.find(x => x.id === dX.body.id);
+  ok("四种角色可共存", ["node", "relay", "gateway", "hub"].every(r => String(dx.roles).includes(r)), dx.roles);
+  ok("角色共存时路由没被清空", String(dx.routes || "").includes("10.0.0.0/16"), dx.routes);
+  const rl = (await req("/api/relays")).body.relays.find(x => x.device_id === dX.body.id);
+  ok("勾了 hub 也不影响中继记录", !!rl && !!rl.borrow_port, rl && rl.borrow_port);
+  ok("中继与 hub 同时存在时 WG 入口仍可用", (await req("/api/subnets")).status === 200);
+
   // ---- 回归 16：老库必须有补列迁移（0.31.6，一键接入报 no column named kind）----
   const dbsrc = fs.readFileSync("src/db.js", "utf8");
   ok("node_tasks.kind 有 ALTER 迁移", /ALTER TABLE node_tasks ADD COLUMN kind/.test(dbsrc));
