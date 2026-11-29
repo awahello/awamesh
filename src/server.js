@@ -388,6 +388,9 @@ const server = http.createServer(async (req, res) => {
     const binM = p.match(/^\/api\/bin\/(frps|frpc)$/);
     if (binM && req.method === "GET") {
       // 把镜像里自带的 frp 二进制直接发给节点，别人不用再去 GitHub 下载
+      const tk = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+      const hh = crypto.createHash("SHA256").update(String(tk || "")).digest("hex");
+      if (!db.prepare("SELECT id FROM devices WHERE node_token = ?").get(hh)) return json(res, 401, { error: "需要节点凭据" });
       const fsx = await import("node:fs");
       const cands = [`/usr/local/bin/${binM[1]}`, `/data/bin/${binM[1]}`];
       const found = cands.find(f => { try { return fsx.statSync(f).size > 100000; } catch { return false; } });

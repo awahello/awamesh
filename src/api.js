@@ -265,6 +265,20 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
       const [id, v] = part.split(":");
       if (id) map[id] = Number(v) || 0;
     }
+    // 自动选 hub：某个 hub 明显更快才切，避免来回抖
+    try {
+      let bestHub = null;
+      for (const d of db.prepare("SELECT id, name, endpoint, roles FROM devices WHERE revoked_at IS NULL AND IFNULL(roles,'') LIKE '%hub%'").all()) {
+        const rtt = Number(map[d.id] || 0);
+        if (rtt > 0 && rtt < 150 && (!bestHub || rtt < bestHub.rtt)) bestHub = { id: d.id, rtt };
+      }
+      const consoleRtt = Number(map.console || 0) || 9999;
+      if (bestHub && bestHub.rtt < consoleRtt * 0.7 && self.hub_id !== bestHub.id) {
+        db.prepare("UPDATE devices SET hub_id = ? WHERE id = ?").run(bestHub.id, self.id);
+        addEvent("device", `${self.name} 自动接入更快的 hub（${bestHub.rtt}ms vs 控制台 ${consoleRtt}ms）`, self.id);
+      }
+    } catch { /* ignore */ }
+
     const best = pickHub(self, map, "");
     if (best) {
       db.prepare("UPDATE devices SET hub_rtt = ?, hub_endpoint = ?, hub_at = ? WHERE id = ?")
@@ -975,6 +989,11 @@ export function wgEntries(hostHeader) {
   if (base) list.push({ id: "console", name: "控制台", endpoint: base });
   for (const r of db.prepare("SELECT * FROM relays WHERE enabled = 1 AND IFNULL(borrow_port,0) > 0 AND IFNULL(addr,'') != ''").all()) {
     list.push({ id: r.id, name: r.name, endpoint: `${String(r.addr).split(":")[0]}:${r.borrow_port}` });
+  }
+  // hub 设备本身也是候选接入点（它就是 WG 服务端）
+  for (const d of db.prepare("SELECT * FROM devices WHERE revoked_at IS NULL AND IFNULL(roles,'') LIKE '%hub%'").all()) {
+    const ep = String(d.endpoint || "");
+    if (ep && /\./.test(ep)) list.push({ id: d.id, name: d.name + "（hub）", endpoint: ep });
   }
   return list;
 }
@@ -2192,12 +2211,13 @@ ingress:
           "#!/bin/sh",
           `PORT=${borrowPort}`,
           `SRV="${publicBase(req)}"`,
+          'TOKEN="$(cat /etc/wireguard/awa.token 2>/dev/null)"',
           "mkdir -p /etc/frp",
           `printf 'bindPort = 7000\\nauth.token = "${fpToken}"\\n' > /etc/frp/frps.toml`,
           "# 优先用本机已有的 frps（镜像自带），没有就从控制台拉一份，最后才退回 docker",
           "BIN=\"$(command -v frps || true)\"",
           "if [ -z \"$BIN\" ]; then",
-          "  curl -fsSL --max-time 60 \"$SRV/api/bin/frps\" -o /usr/local/bin/frps 2>/dev/null && chmod +x /usr/local/bin/frps && BIN=/usr/local/bin/frps",
+          "  curl -fsSL --max-time 60 -H \"Authorization: Bearer $TOKEN\" \"$SRV/api/bin/frps\" -o /usr/local/bin/frps 2>/dev/null && chmod +x /usr/local/bin/frps && BIN=/usr/local/bin/frps",
           "fi",
           "if [ -n \"$BIN\" ]; then",
           "  pkill -f 'frps -c /etc/frp' 2>/dev/null || true",
@@ -2792,10 +2812,11 @@ ingress:
           "#!/bin/sh",
           `PORT=${borrowPort}`,
           `SRV="${publicBase(req)}"`,
+          'TOKEN="$(cat /etc/wireguard/awa.token 2>/dev/null)"',
           "mkdir -p /etc/frp",
           `printf 'bindPort = 7000\\nauth.token = "${token}"\\n' > /etc/frp/frps.toml`,
           "BIN=\"$(command -v frps || true)\"",
-          "if [ -z \"$BIN\" ]; then curl -fsSL --max-time 60 \"$SRV/api/bin/frps\" -o /usr/local/bin/frps 2>/dev/null && chmod +x /usr/local/bin/frps && BIN=/usr/local/bin/frps; fi",
+          "if [ -z \"$BIN\" ]; then curl -fsSL --max-time 60 -H \"Authorization: Bearer $TOKEN\" \"$SRV/api/bin/frps\" -o /usr/local/bin/frps 2>/dev/null && chmod +x /usr/local/bin/frps && BIN=/usr/local/bin/frps; fi",
           "if [ -n \"$BIN\" ]; then pkill -f 'frps -c /etc/frp' 2>/dev/null || true; nohup \"$BIN\" -c /etc/frp/frps.toml >/var/log/awa-frps.log 2>&1 & sleep 2; pgrep -f 'frps -c /etc/frp' >/dev/null && echo 'frps 已启动' || echo 'frps 启动失败，看 /var/log/awa-frps.log'; exit 0; fi",
           "echo '没有 frps 也没有 docker，跳过'",
         ].join("\n");
