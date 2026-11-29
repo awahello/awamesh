@@ -131,6 +131,10 @@ case "$CODE" in
     echo "awamesh: 请回面板用【当前】设备的「部署」重新生成命令再跑一次" >&2
     echo "$(date) 401 unauthorized" >> /var/log/awa-peers.log 2>/dev/null || true
     exit 0
+  *)
+    echo "$(date) state HTTP=$CODE（非 200/401，多为代理或网关拦截）" >> /var/log/awa-peers.log 2>/dev/null || true
+    exit 0
+    ;;
 esac
 
 sh /tmp/awa.state >/dev/null 2>&1 || true
