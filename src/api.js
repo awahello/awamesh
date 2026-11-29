@@ -348,8 +348,8 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
     effective = `${self.ts_ip}:51820`;
   }
 
-  db.prepare("UPDATE devices SET endpoint = ?, reported_endpoint = ?, wg_port = ? WHERE id = ?")
-    .run(effective, epFull, Number(port) || null, self.id);
+  db.prepare("UPDATE devices SET endpoint = ?, reported_endpoint = ?, wg_port = ?, last_hit = ? WHERE id = ?")
+    .run(effective, epFull, Number(port) || null, now(), self.id);
 
   if (isManaged() && peer?.public_key) {
     if (self.via_ts && self.ts_ip) await wg.setEndpoint(peer.public_key, `${self.ts_ip}:51820`);
@@ -1730,6 +1730,18 @@ export async function api(req, res, url, body) {
 
   if (url.pathname === "/api/devices" && method === "GET") {
     const devices = await be.devices();
+    // 「在线」有两条依据：wg 握手（last_seen）或 HTTP 上报（last_hit）。
+    // 只走 HTTP 的节点（UDP 被挡、NAT 后、代理出口）也应该显示在线。
+    const hits = new Map(db.prepare("SELECT id, last_hit FROM devices").all().map(r => [r.id, r.last_hit]));
+    const nowS = now();
+    for (const d of devices) {
+      const h = hits.get(d.id) || 0;
+      if (h && nowS - h < 180) {
+        d.online = true;
+        d.last_seen = Math.max(Number(d.last_seen || 0), h);
+        if (!d.path) d.path = "http";
+      }
+    }
     const filter = url.searchParams.get("filter") || "all";
     let list = devices;
     if (filter === "online") list = devices.filter(d => d.online && !d.revoked_at);

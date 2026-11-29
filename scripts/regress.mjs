@@ -109,6 +109,11 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 18：只有 HTTP 上报的节点也算在线（0.32.0）----
+  const devs2 = await req("/api/devices");
+  const anyHttp = devs2.body.devices.find(x => x.name === "r1");
+  ok("仅 HTTP 心跳的节点显示在线", !!anyHttp && anyHttp.online === true, anyHttp && JSON.stringify({ online: anyHttp.online, path: anyHttp.path }));
+
   // ---- 回归 17：多角色/多功能共存，互不破坏（0.31.7）----
   const dX = await req("/api/devices", { method: "POST", body: JSON.stringify({ name: "allin1" }) });
   const depX = await req(`/api/devices/${dX.body.id}/deploy`, { method: "POST", body: "{}" });

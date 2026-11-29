@@ -119,6 +119,8 @@ try { db.exec("ALTER TABLE devices ADD COLUMN peer_health TEXT"); } catch {}
 // 多 hub：这台设备接入哪个 hub（空 = 控制台）
 try { db.exec("ALTER TABLE devices ADD COLUMN hub_id TEXT"); } catch {}
 try { db.exec("ALTER TABLE devices ADD COLUMN hub_miss INTEGER DEFAULT 0"); } catch {}
+// 最近一次 HTTP 上报时间：握手之外的第二条"在线"依据
+try { db.exec("ALTER TABLE devices ADD COLUMN last_hit INTEGER"); } catch {}
 // 经 Tailscale 回连（设备没有公网/不能开端口时用）
 try { db.exec("ALTER TABLE devices ADD COLUMN via_ts INTEGER DEFAULT 0"); } catch {}
 // 每台设备是否参与 P2P 直连（0 = 只走控制台转发，用于打洞总是失败的网络）
