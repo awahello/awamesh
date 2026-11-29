@@ -78,7 +78,7 @@ LANIP="$("$IPBIN" -4 -o addr show scope global 2>/dev/null \
 
 PORT="$("$WG" show "$IFACE" listen-port 2>/dev/null || echo 51820)"
 # 监听端口（ss 优先，OpenWrt 用 netstat）
-LPORTS="$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | awk 'NR>1 {n=split($4,a,":"); if (a[n] ~ /^[0-9]+$/) print a[n]}' | sort -un | grep -v -x -e 51820 -e "$PORT" | tr '\n' ',' | sed 's/,$//' || true)"
+LPORTS="$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | awk 'NR>1 {n=split($4,a,":"); if (a[n] ~ /^[0-9]+$/) print a[n]}' | sort -un | grep -v -x -e 51820 -e "${PORT:-51820}" | tr '\n' ',' | sed 's/,$//' || true)"
 
 # 测到各入口的 RTT（控制台 + 各中继借出的入口），用于择优
 HUBS="$(http_get "$SERVER/api/join/hubs?format=shell" 2>/dev/null || true)"
@@ -110,7 +110,7 @@ fi
 
 # 没有公网 IP 也照常上报：endpoint 留空，控制台会用握手源地址自动学
 EP=""
-if [ -n "$PUBIP" ]; then EP="$PUBIP:$PORT"; fi
+if [ -n "$PUBIP" ]; then EP="$PUBIP:${PORT:-51820}"; fi
   http_post "$SERVER/api/join/hit" "{\"endpoint\":\"$EP\",\"ts\":\"$TSIP\",\"lan\":\"$LAN\",\"lanip\":\"$LANIP\",\"ports\":\"$LPORTS\",\"hubRtt\":\"$RTTS\"}" >/dev/null 2>&1 || true
 # (hit end)
   printf '%s' "$PH" > /tmp/awa.ph.json 2>/dev/null || true

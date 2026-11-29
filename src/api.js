@@ -597,6 +597,14 @@ export function takeTask(nodeToken) {
 }
 
 export function taskResult(nodeToken, id, output) {
+  try {
+    if (/frps 已启动|Up \d+ seconds|Status: Up/i.test(String(output || ""))) {
+      const t = db.prepare("SELECT title FROM node_tasks WHERE id = ?").get(id);
+      if (t && /frps/i.test(t.title || "")) {
+        db.prepare("UPDATE relays SET borrow_ready = 1 WHERE IFNULL(frps_task_id,'') = ?").run(id);
+      }
+    }
+  } catch { /* ignore */ }
   const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
   const dev = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
   if (!dev) throw Object.assign(new Error("凭据无效"), { status: 401 });
@@ -1035,7 +1043,7 @@ export function wgEntries(hostHeader) {
   const list = [];
   const base = hubEp(hostHeader);
   if (base) list.push({ id: "console", name: "控制台", endpoint: base });
-  for (const r of db.prepare("SELECT * FROM relays WHERE enabled = 1 AND IFNULL(borrow_port,0) > 0 AND IFNULL(addr,'') != ''").all()) {
+  for (const r of db.prepare("SELECT * FROM relays WHERE enabled = 1 AND IFNULL(borrow_ready,0) = 1 AND IFNULL(borrow_port,0) > 0 AND IFNULL(addr,'') != ''").all()) {
     list.push({ id: r.id, name: r.name, endpoint: `${String(r.addr).split(":")[0]}:${r.borrow_port}` });
   }
   // hub 设备本身也是候选接入点（它就是 WG 服务端）
@@ -2316,7 +2324,8 @@ ingress:
           "  -v /etc/frp/frps.toml:/etc/frp/frps.toml snowdreamtech/frps:latest -c /etc/frp/frps.toml",
           "sleep 2; docker ps --filter name=awa-frps --format '{{.Status}}'",
         ].join("\n");
-        enqueueTask(dev.id, `自动安装 frps（WG 入口 ${addr}:${borrowPort}）`, script);
+        const t0 = enqueueTask(dev.id, `自动安装 frps（WG 入口 ${addr}:${borrowPort}）`, script);
+        db.prepare("UPDATE relays SET frps_task_id = ? WHERE id = ?").run(t0.id, rid);
       }
       addEvent("relay", `${dev.name} 兼任中继（DERP ${addr}:${port}，WG 入口 ${addr}:${borrowPort}）`, dev.id);
     } else {
@@ -2882,7 +2891,7 @@ ingress:
 
       const borrowPort = Number(body?.port) || row.borrow_port || 51821;
       const token = row.frp_token || crypto.randomBytes(12).toString("hex");
-      db.prepare("UPDATE relays SET borrow_port = ?, frp_token = ? WHERE id = ?").run(borrowPort, token, row.id);
+      db.prepare("UPDATE relays SET borrow_port = ?, frp_token = ?, borrow_ready = 0 WHERE id = ?").run(borrowPort, token, row.id);
 
       // ① DERP 接入命令（和 /command 一样：签发新 token，旧命令失效）
       const rlToken = "rl_" + crypto.randomBytes(20).toString("hex");
@@ -2906,6 +2915,7 @@ ingress:
           "echo '没有 frps 也没有 docker，跳过'",
         ].join("\n");
         task = enqueueTask(row.device_id, `接入并启用 WG 入口（UDP ${borrowPort}）`, script);
+        db.prepare("UPDATE relays SET frps_task_id = ? WHERE id = ?").run(task.id, row.id);
       }
 
       // ③ 控制台侧 frpc
