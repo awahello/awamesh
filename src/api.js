@@ -211,11 +211,16 @@ export async function peersForNode(nodeToken, hostHeader) {
       try { dead = JSON.parse(self.peer_health || "{}"); } catch { /* ignore */ }
       const usable = p2pGlobal && r.p2p !== 0 && dead[r.public_key] !== 0;
       const direct = usable ? (liveEp.get(r.public_key) || dbEp) : "";
+      const isMyHub = hubDev && r.id === hubDev.id;
+      const meshNet = (cfg.meshCidr || "10.88.0.0/24");
       return {
         name: r.name,
         address: r.mesh_ip,
         publicKey: r.public_key,
-        allowed: allowedFor(r),
+        // 接 hub 的节点：把整个 mesh 交给 hub 转发，否则只能访问 hub 自己那一个 IP
+        allowed: isMyHub
+          ? [meshNet, ...splitRoutes(r.routes)].filter(Boolean).join(",")
+          : allowedFor(r),
         routes: splitRoutes(r.routes),
         // 直连可信就用直连地址，否则统一指向控制台（由它转发）
         endpoint: direct || hubEndpoint || "",
