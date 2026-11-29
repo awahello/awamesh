@@ -172,10 +172,17 @@ export function addEvent(type, message, deviceId = null) {
     .run(type, deviceId, message, now());
 }
 
-export function pruneEvents() {
-  if (!cfg.eventKeepDays) return;
-  const cut = now() - cfg.eventKeepDays * 86400;
-  db.prepare("DELETE FROM events WHERE created_at < ?").run(cut);
+export function pruneEvents(keep = 3000) {
+  if (cfg.eventKeepDays) {
+    const cut = now() - cfg.eventKeepDays * 86400;
+    db.prepare("DELETE FROM events WHERE created_at < ?").run(cut);
+  }
+  // 再按条数兜底：无论多少次部署，事件表最多留 keep 条
+  try {
+    db.prepare(`DELETE FROM events WHERE id IN (
+      SELECT id FROM events ORDER BY created_at DESC LIMIT -1 OFFSET ?
+    )`).run(keep);
+  } catch { /* ignore */ }
 }
 
 /** 演示模式心跳：让 mock 数据看起来是活的（真实后端不用） */
