@@ -571,10 +571,15 @@ const server = http.createServer(async (req, res) => {
         lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} allowed-ips ${q(x.allowed)} ${ep}persistent-keepalive 25 2>/dev/null || true`);
       }
       // 清理控制台已经不认的 peer（吊销/删除的设备）
-      lines.push(`KEEP="${data.peers.map(x => x.publicKey).join(" ")}"`);
-      lines.push(`for p in $(wg show "$IFACE" peers 2>/dev/null); do`);
-      lines.push(`  case " $KEEP " in *" $p "*) ;; *) wg set "$IFACE" peer "$p" remove 2>/dev/null || true ;; esac`);
-      lines.push(`done`);
+      // 只有确实拿到了对端列表才清理；列表为空时绝不能执行（否则会把所有对端删光）
+      if (data.peers.length) {
+        lines.push(`KEEP="${data.peers.map(x => x.publicKey).join(" ")}"`);
+        lines.push(`if [ -n "$KEEP" ]; then`);
+        lines.push(`  for p in $(wg show "$IFACE" peers 2>/dev/null); do`);
+        lines.push(`    case " $KEEP " in *" $p "*) ;; *) wg set "$IFACE" peer "$p" remove 2>/dev/null || true ;; esac`);
+        lines.push(`  done`);
+        lines.push(`fi`);
+      }
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
       return res.end(lines.join("\n") + "\n");
     }

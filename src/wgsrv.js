@@ -99,6 +99,16 @@ export const wg = {
     }
   },
 
+  /** 控制台接口自己的公钥（= 节点配置里的 SERVERPUB） */
+  async selfPublicKey() {
+    try {
+      const { stdout } = await this.sh("wg", ["show", this.iface, "public-key"]);
+      return String(stdout).trim();
+    } catch {
+      return "";
+    }
+  },
+
   async addPeer(publicKey, address, extraCidrs = []) {
     const allowed = [`${address}/32`, ...(extraCidrs || []).filter(Boolean)].join(",");
     await this.sh("wg", ["set", this.iface, "peer", publicKey, "allowed-ips", allowed]);

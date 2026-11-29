@@ -227,6 +227,20 @@ export async function peersForNode(nodeToken, hostHeader) {
       };
     });
 
+  // 关键：把「控制台自己」也作为一个对端下发。
+  // 否则节点同步时会把部署时写入的控制台 peer 当成"控制台不认的"删掉，从此谁也连不上控制台。
+  const serverPub = isManaged() ? await wg.selfPublicKey().catch(() => "") : "";
+  if (serverPub && !peers.some(x => x.publicKey === serverPub)) {
+    peers.unshift({
+      name: "控制台",
+      address: String(cfg.meshCidr || "10.88.0.0/24").replace(/\.\d+\/\d+$/, ".1"),
+      publicKey: serverPub,
+      allowed: cfg.meshCidr || "10.88.0.0/24",
+      routes: [],
+      endpoint: hubEndpoint || "",
+    });
+  }
+
   return {
     self: {
       name: self.name,
