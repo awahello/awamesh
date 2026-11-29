@@ -232,6 +232,33 @@ export async function peersForNode(nodeToken, hostHeader) {
       };
     });
 
+  // hub 模式：普通节点只保留「控制台」这一个对端（allowed-ips 覆盖整个 mesh）。
+  // 多个 /32 对端并存时，内核会按最具体的路由选 peer，很容易出现「某几台通、某几台不通」，
+  // 收敛成一个对端后行为完全确定。
+  const serverPubOnly = isManaged() ? await wg.selfPublicKey().catch(() => "") : "";
+  if (serverPubOnly && !String(self.roles || "").includes("hub")) {
+    const routes = db.prepare("SELECT routes FROM devices WHERE revoked_at IS NULL AND IFNULL(routes,'') != ''").all()
+      .flatMap(r => splitRoutes(r.routes));
+    const allowed = [cfg.meshCidr || "10.88.0.0/24", ...new Set(routes)].join(",");
+    return {
+      self: {
+        name: self.name,
+        address: self.mesh_ip,
+        endpoint: self.endpoint || "",
+        roles: String(self.roles || "node").split(",").filter(Boolean),
+        routes: splitRoutes(self.routes),
+      },
+      peers: [{
+        name: "控制台",
+        address: String(cfg.meshCidr || "10.88.0.0/24").replace(/\.\d+\/\d+$/, ".1"),
+        publicKey: serverPubOnly,
+        allowed,
+        routes: [],
+        endpoint: hubEndpoint || "",
+      }],
+    };
+  }
+
   // 关键：把「控制台自己」也作为一个对端下发。
   // 否则节点同步时会把部署时写入的控制台 peer 当成"控制台不认的"删掉，从此谁也连不上控制台。
   const serverPub = isManaged() ? await wg.selfPublicKey().catch(() => "") : "";
