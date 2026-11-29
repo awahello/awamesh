@@ -565,7 +565,7 @@ function openMore(dev) {
 }
 
 function rowDevice(x) {
-  const roles = (x.roles || []).map(r => `<span class="tag ${r === "gateway" || r === "relay" ? "info" : ""}">${{ node: "节点", relay: "中继", gateway: "网关", exit: "出口" }[r] || esc(r)}</span>`).join(" ");
+  const roles = (x.roles || []).map(r => `<span class="tag ${r === "gateway" || r === "relay" ? "info" : ""}">${{ node: "节点", relay: "中继", gateway: "网关", exit: "出口", hub: "Hub" }[r] || esc(r)}</span>`).join(" ");
   const how = x.revoked_at ? "" :
     x.via_ts ? `<span class="tag info" title="经 Tailscale 回连">TS</span>` :
     x.path === "direct" ? `<span class="tag ok">直连</span>` :
@@ -641,8 +641,7 @@ async function viewRelays(main) {
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn sm" data-relay="${esc(r.id)}" data-op="toggle">${r.enabled ? "从地图摘除" : "启用"}</button>
             <button class="btn sm" data-relay="${esc(r.id)}" data-op="vis">${r.visibility === "private" ? "改为公网" : "改为仅内网"}</button>
-            ${r.kind === "builtin" ? "" : `<button class="btn sm" data-relay="${esc(r.id)}" data-op="cmd">接入命令</button>
-            <button class="btn sm" data-relay="${esc(r.id)}" data-op="borrow">借它当 WG 入口</button>
+            ${r.kind === "builtin" ? "" : `<button class="btn sm primary" data-relay="${esc(r.id)}" data-op="onboard">一键接入</button>
             <button class="btn sm danger" data-relay="${esc(r.id)}" data-op="del">删除</button>`}
           </div>
         </div>`).join("")}
@@ -706,6 +705,27 @@ async function viewRelays(main) {
               outEl.textContent = "还没回结果，稍后刷新再看";
             } catch (e) { outEl.textContent = e.message; }
           };
+          return;
+        }
+        if (b.dataset.op === "onboard") {
+          const on = await api(`/api/relays/${encodeURIComponent(r.id)}/onboard`, { method: "POST", body: "{}" });
+          const { mask } = openModal(`<div class="modal" style="width:min(820px,100%)">
+            <h3>一键接入 · ${esc(on.relay)}</h3>
+            <div class="sub">这一步同时完成两件事：① 生成 DERP 接入命令 ② 把这台配成 WG 入口（${esc(on.endpoint)}）</div>
+
+            <div class="dim" style="font-size:11px;margin-top:10px">① DERP 接入命令（复制到那台机器执行，旧命令已失效）</div>
+            <div class="code block" style="max-height:150px">${esc(on.command || "")}</div>
+
+            <div class="dim" style="font-size:11px;margin-top:10px">② WG 入口</div>
+            <div class="muted" style="font-size:12px">
+              入口地址：<span class="mono">${esc(on.endpoint)}</span><br>
+              中继侧 frps：${on.task ? "已下发任务到 " + esc(on.task.device) + "，60 秒内自动安装" : "这台不是设备兼任，请手动执行 frps（见下方命令）"}<br>
+              控制台侧 frpc：${on.client && on.client.running ? "已启动 ✅" : "未启动：" + esc((on.client && on.client.error) || "未知")}
+            </div>
+            <div class="dim" style="font-size:11px;margin-top:10px">③ 然后把 Endpoint 改成 <span class="mono">${esc(on.endpoint)}</span>（设置 → WireGuard 服务端），节点同步一次即可</div>
+            <div class="modal-actions"><button class="btn" data-act="close">关闭</button></div>
+          </div>`);
+          void mask;
           return;
         }
         if (b.dataset.op === "cmd") {
@@ -2442,6 +2462,7 @@ function openRoles(dev) {
         <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="rRelay" ${has("relay") ? "checked" : ""}> <b>中继</b><span class="dim" style="font-size:11px">可选。别人直连不上时，流量经它转发（需要另装 derper，装完「中继节点」页会显示在线）</span></label>
         <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="rGateway" ${has("gateway") ? "checked" : ""}> <b>网关</b><span class="dim" style="font-size:11px">可选。把它的局域网带进 mesh：填 10.0.0.0/24 后，别的设备就能直接访问 10.0.0.2 这类内网 IP</span></label>
         <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="rExit" ${has("exit") ? "checked" : ""}> <b>出口</b><span class="dim" style="font-size:11px">可选。让别的设备把全部上网流量从这台走（只对配置了的客户端生效）</span></label>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="rHub" ${has("hub") ? "checked" : ""}> <b>Hub 接入点</b><span class="dim" style="font-size:11px">可选。这台自己也当 WireGuard 服务端，附近节点可以只连它（多 hub）</span></label>
         <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="rServer" ${has("server") ? "checked" : ""}> <b>服务端</b><span class="dim" style="font-size:11px">标记用途：这台专门跑对外服务（配合「发布服务」用 CF 隧道暴露）</span></label>
       </div>
       <label class="dim" style="font-size:11px;margin-top:12px;display:block">发布的内网段（逗号分隔，网关角色用）</label>
@@ -2461,6 +2482,8 @@ function openRoles(dev) {
     if (mask.querySelector("#rRelay").checked) roles.push("relay");
     if (mask.querySelector("#rGateway").checked) roles.push("gateway");
     if (mask.querySelector("#rExit").checked) roles.push("exit");
+    if (mask.querySelector("#rHub").checked) roles.push("hub");
+    if (mask.querySelector("#rHub").checked) roles.push("hub");
     if (mask.querySelector("#rServer").checked) roles.push("server");
     try {
       const r = await api(`/api/devices/${encodeURIComponent(dev.id)}/roles`, {

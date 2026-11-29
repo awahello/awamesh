@@ -192,8 +192,17 @@ export async function peersForNode(nodeToken, hostHeader) {
     } catch { /* 读不到就用数据库的 */ }
   }
 
+  // 多 hub（第一步）：如果这台设了 hub_id，就只跟那个 hub 建对端，
+  // 其余节点由 hub 转发；hub 自己则保留所有节点，负责转发。
+  const hubDev = self.hub_id ? db.prepare("SELECT * FROM devices WHERE id = ? AND revoked_at IS NULL").get(self.hub_id) : null;
+
   const peers = rows
-    .filter(r => r.id !== self.id && (p2pGlobal && r.p2p !== 0 ? true : !!rowMeshIp(r)))
+    .filter(r => {
+      if (r.id === self.id) return false;
+      if (hubDev) return r.id === hubDev.id;                    // 普通节点：只连自己的 hub
+      if (String(self.roles || "").includes("hub")) return true; // hub：连所有节点
+      return p2pGlobal && r.p2p !== 0 ? true : !!rowMeshIp(r);
+    })
     .map(r => {
       const dbEp = r.endpoint
         ? (r.endpoint.includes(":") ? r.endpoint : `${r.endpoint}:${r.wg_port || 51820}`)
@@ -1908,6 +1917,23 @@ export async function api(req, res, url, body) {
 
 
 
+
+  // 设置这台设备接入哪个 hub（空 = 直接用控制台）
+  if (seg[0] === "devices" && seg[2] === "hub" && method === "POST") {
+    const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(seg[1]);
+    if (!dev) throw new Error("设备不存在");
+    const hubId = String(body?.hubId || "").trim();
+    if (hubId) {
+      const hub = db.prepare("SELECT * FROM devices WHERE id = ? AND revoked_at IS NULL").get(hubId);
+      if (!hub) throw new Error("hub 设备不存在");
+      if (!String(hub.roles || "").includes("hub")) throw new Error("那台没有勾「hub」角色");
+      if (hubId === dev.id) throw new Error("不能接到自己");
+    }
+    db.prepare("UPDATE devices SET hub_id = ? WHERE id = ?").run(hubId || null, dev.id);
+    addEvent("device", `${dev.name} 的接入 hub 改为 ${hubId ? hubId : "控制台"}`, dev.id);
+    return { ok: true, hubId: hubId || null };
+  }
+
   // 一键把「本机上报的内网网段」发布成网关（不想建站点也想让 LAN 访问 mesh 时用）
   if (seg[0] === "devices" && seg[2] === "gateway" && method === "POST") {
     const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(seg[1]);
@@ -2133,7 +2159,7 @@ ingress:
   if (seg[0] === "devices" && seg[2] === "roles" && method === "POST") {
     const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(seg[1]);
     if (!dev) throw new Error("设备不存在");
-    const allowed = ["node", "relay", "gateway", "exit", "server"];
+    const allowed = ["node", "relay", "gateway", "exit", "server", "hub"];
     const roles = (Array.isArray(body?.roles) ? body.roles : [])
       .map(r => String(r).trim()).filter(r => allowed.includes(r));
     if (!roles.includes("node")) roles.unshift("node");
@@ -2740,6 +2766,51 @@ ingress:
     return { ok: true, id };
   }
 
+
+
+    // 一键接入：把「接入命令（DERP）」和「借它当 WG 入口」合成一个动作
+    if (seg[0] === "relays" && seg[2] === "onboard" && method === "POST") {
+      const row = db.prepare("SELECT * FROM relays WHERE id = ?").get(seg[1]);
+      if (!row) throw new Error("中继不存在");
+      const host = String(row.addr || "").split(":")[0];
+      if (!host) throw new Error("这台中继没有公网地址");
+
+      const borrowPort = Number(body?.port) || row.borrow_port || 51821;
+      const token = row.frp_token || crypto.randomBytes(12).toString("hex");
+      db.prepare("UPDATE relays SET borrow_port = ?, frp_token = ? WHERE id = ?").run(borrowPort, token, row.id);
+
+      // ① DERP 接入命令（和 /command 一样：签发新 token，旧命令失效）
+      const rlToken = "rl_" + crypto.randomBytes(20).toString("hex");
+      db.prepare("UPDATE relays SET token_hash = ? WHERE id = ?")
+        .run(crypto.createHash("SHA256").update(rlToken).digest("hex"), row.id);
+      const command = relayScript(row, cfg, rlToken, publicBase(req) || "");
+
+      // ② WG 入口：有执行通道就直接下发 frps，否则给手动命令
+      let task = null;
+      if (row.device_id) {
+        const script = [
+          "#!/bin/sh",
+          `PORT=${borrowPort}`,
+          `SRV="${publicBase(req)}"`,
+          "mkdir -p /etc/frp",
+          `printf 'bindPort = 7000\\nauth.token = "${token}"\\n' > /etc/frp/frps.toml`,
+          "BIN=\"$(command -v frps || true)\"",
+          "if [ -z \"$BIN\" ]; then curl -fsSL --max-time 60 \"$SRV/api/bin/frps\" -o /usr/local/bin/frps 2>/dev/null && chmod +x /usr/local/bin/frps && BIN=/usr/local/bin/frps; fi",
+          "if [ -n \"$BIN\" ]; then pkill -f 'frps -c /etc/frp' 2>/dev/null || true; nohup \"$BIN\" -c /etc/frp/frps.toml >/var/log/awa-frps.log 2>&1 & sleep 2; pgrep -f 'frps -c /etc/frp' >/dev/null && echo 'frps 已启动' || echo 'frps 启动失败，看 /var/log/awa-frps.log'; exit 0; fi",
+          "echo '没有 frps 也没有 docker，跳过'",
+        ].join("\n");
+        task = enqueueTask(row.device_id, `接入并启用 WG 入口（UDP ${borrowPort}）`, script);
+      }
+
+      // ③ 控制台侧 frpc
+      let client = null;
+      try {
+        client = await startFrpc({ serverAddr: host, serverPort: 7000, token, wgPort: borrowPort, panelPort: Number(body?.panelPort) || 18443 });
+      } catch (e) { client = { running: false, error: e.message }; }
+
+      addEvent("relay", `一键接入 ${row.name}：DERP + WG 入口 ${host}:${borrowPort}`, row.device_id || "");
+      return { relay: row.name, command, task, client, endpoint: `${host}:${borrowPort}` };
+    }
 
     // 借端口：控制台没有公网 IP 时，把 WG 的 UDP 51820 借到有公网的中继机上
     if (seg[0] === "relays" && seg[2] === "wg-borrow" && method === "POST") {
