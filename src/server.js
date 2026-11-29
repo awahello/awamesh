@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import http from "node:http";
 import fs from "node:fs";
 import { spawn } from "node:child_process";
@@ -6,7 +7,7 @@ import { startConnector, stopConnector, connectorStatus } from "./connector.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cfg, log } from "./config.js";
-import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding } from "./api.js";
+import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding } from "./api.js";
 import { pruneSamples } from "./db.js";
 import { startProxy, probeSites } from "./proxy.js";
 import { seedIfEmpty, pruneEvents, addEvent, demoHeartbeat, clearDemo } from "./db.js";
@@ -119,6 +120,7 @@ echo "==> 2.5/4 探测公网地址（决定能不能和别的节点直连）"
 WGPORT="$(wg show "$IFACE" listen-port 2>/dev/null || echo 51820)"
 # 本机监听端口（ss 优先，OpenWrt 用 netstat），面板据此直接给出服务候选，不靠扫描猜
 LPORTS="$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | awk 'NR>1 {n=split($4,a,":"); if (a[n] ~ /^[0-9]+$/) print a[n]}' | sort -un | grep -v -x -e 51820 -e "$PORT" | tr '\n' ',' | sed 's/,$//')"
+    "",
 PUBIP="$(curl -fsS --max-time 6 https://api.ipify.org 2>/dev/null || curl -fsS --max-time 6 https://ifconfig.me 2>/dev/null || true)"
 V6="$(ip -6 addr show scope global 2>/dev/null | sed -n 's/.*inet6 \\([^/]*\\)\\/.*/\\1/p' | grep -vi '^fe80' | head -1)"
 ENDPOINT=""
@@ -383,6 +385,20 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (p === "/api/join/hubs" && req.method === "GET") {
+      const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+      const hash = crypto.createHash("SHA256").update(String(token || "")).digest("hex");
+      const dev = db.prepare("SELECT id FROM devices WHERE node_token = ?").get(hash);
+      if (!dev) return json(res, 401, { error: "凭据无效" });
+      const list = wgEntries(req.headers.host);
+      const q = String(req.url || "").split("?")[1] || "";
+      if (new URLSearchParams(q).get("format") === "shell") {
+        res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+        return res.end(list.map(h => `${h.id} ${h.endpoint}`).join("\n"));
+      }
+      return json(res, 200, { hubs: list });
+    }
+
     if (p === "/api/join/scan" && req.method === "GET") {
       const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
       const job = nodeScanScript(token);
@@ -506,7 +522,7 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/join/hit" && req.method === "POST") {
       const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
       const body = await readBody(req);
-      return json(res, 200, await updateNodeEndpoint(token, body?.endpoint, body?.port, body?.ts, body?.lan, body?.lanip, body?.ports));
+      return json(res, 200, await updateNodeEndpoint(token, body?.endpoint, body?.port, body?.ts, body?.lan, body?.lanip, body?.ports, body?.hubRtt));
     }
 
     const dp = p.match(/^\/dp\/((?:dp_|nt_)[a-z0-9]{8,})$/i);
@@ -825,8 +841,24 @@ function peersInner() {
     "# 监听端口（ss 优先，OpenWrt 用 netstat）",
     "LPORTS=\"$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | awk 'NR>1 {n=split($4,a,\":\"); if (a[n] ~ /^[0-9]+$/) print a[n]}' | sort -un | grep -v -x -e 51820 -e \"$PORT\" | tr '\\n' ',' | sed 's/,$//' || true)\"",
     "",
+    "# 测到各入口的 RTT（控制台 + 各中继借出的入口），用于择优",
+    "HUBS=\"$(http_get \"$SERVER/api/join/hubs?format=shell\" 2>/dev/null || true)\"",
+    "RTTS=\"\"",
+    "if [ -n \"$HUBS\" ]; then",
+    "  while read -r HID HEP; do",
+    "    [ -z \"$HID\" ] && continue",
+    "    HIP=\"$(printf '%s' \"$HEP\" | cut -d: -f1)\"",
+    "    HT=\"$(ping -c 1 -W 1 \"$HIP\" 2>/dev/null | grep -o 'time=[0-9.]*' | head -1 | cut -d= -f2)\"",
+    "    [ -n \"$HT\" ] || HT=0",
+    "    RTTS=\"$RTTS$HID:$HT,\"",
+    "  done <<EOF",
+    "$HUBS",
+    "EOF",
+    "  RTTS=\"$(printf '%s' \"$RTTS\" | sed 's/,$//')\"",
+    "fi",
+    "",
     "if [ -n \"$PUBIP\" ]; then",
-    "  http_post \"$SERVER/api/join/hit\" \"{\\\"endpoint\\\":\\\"$PUBIP:$PORT\\\",\\\"ts\\\":\\\"$TSIP\\\",\\\"lan\\\":\\\"$LAN\\\",\\\"lanip\\\":\\\"$LANIP\\\",\\\"ports\\\":\\\"$LPORTS\\\"}\" >/dev/null 2>&1 || true",
+    "  http_post \"$SERVER/api/join/hit\" \"{\\\"endpoint\\\":\\\"$PUBIP:$PORT\\\",\\\"ts\\\":\\\"$TSIP\\\",\\\"lan\\\":\\\"$LAN\\\",\\\"lanip\\\":\\\"$LANIP\\\",\\\"ports\\\":\\\"$LPORTS\\\",\\\"hubRtt\\\":\\\"$RTTS\\\"}\" >/dev/null 2>&1 || true",
     "fi",
     "",
     "CODE=\"$(http_code_get \"$SERVER/api/join/state?format=shell\" /tmp/awa.state)\"",

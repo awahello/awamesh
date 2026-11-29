@@ -180,7 +180,7 @@ export async function peersForNode(nodeToken, hostHeader) {
   // 这样节点上**已经装好的旧脚本**也会在下一轮把 endpoint 改对，不需要登机器重装脚本。
   // 数据流：A → 控制台 → B（控制台需要 ip_forward=1，启动时自动开）。
   const p2pGlobal = setting("p2p") === "1";   // 默认经控制台转发（最稳）；确认两台能直连再逐台开
-  const hubEndpoint = hubEp(hostHeader);
+  const hubEndpoint = self.hub_endpoint || hubEp(hostHeader);
 
   // 关键：直连地址优先用「控制台内核当前看到的 endpoint」，而不是数据库里可能过期的记录。
   // 节点重启后 listen-port 会变，数据库里的旧端口会让所有对端打进黑洞（发得出去、收不到回包）。
@@ -223,7 +223,7 @@ export async function peersForNode(nodeToken, hostHeader) {
 }
 
 /** 节点每次刷新时顺带上报自己的 endpoint（公网 IP 可能变） */
-export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCidr, lanIp, listenPorts) {
+export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCidr, lanIp, listenPorts, hubRtt) {
   const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
   const self = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
   if (!self) throw Object.assign(new Error("节点凭据无效"), { status: 401 });
@@ -236,6 +236,20 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
     const before = String(self.lan_cidr || "");
     db.prepare("UPDATE devices SET lan_cidr = ? WHERE id = ?").run(v || null, self.id);
     if (before !== (v || "")) syncAutoGateways().catch(() => {});
+  }
+
+  if (hubRtt) {
+    // "relayId:rtt,console:rtt" → 选最快的入口写进设备
+    const map = {};
+    for (const part of String(hubRtt).split(",")) {
+      const [id, v] = part.split(":");
+      if (id) map[id] = Number(v) || 0;
+    }
+    const best = pickHub(self, map, "");
+    if (best) {
+      db.prepare("UPDATE devices SET hub_rtt = ?, hub_endpoint = ?, hub_at = ? WHERE id = ?")
+        .run(JSON.stringify(map).slice(0, 500), best.endpoint, now(), self.id);
+    }
   }
 
   if (listenPorts !== undefined) {
@@ -877,6 +891,31 @@ export async function ensureForwarding() {
     }
   } catch { /* 没有权限就算了 */ }
   return false;
+}
+
+
+/** 当前可用的 WG 入口：控制台自己 + 各中继借出的入口 */
+export function wgEntries(hostHeader) {
+  const list = [];
+  const base = hubEp(hostHeader);
+  if (base) list.push({ id: "console", name: "控制台", endpoint: base });
+  for (const r of db.prepare("SELECT * FROM relays WHERE enabled = 1 AND IFNULL(borrow_port,0) > 0 AND IFNULL(addr,'') != ''").all()) {
+    list.push({ id: r.id, name: r.name, endpoint: `${String(r.addr).split(":")[0]}:${r.borrow_port}` });
+  }
+  return list;
+}
+
+/** 节点上报 RTT 后择优：取最快且通的那个；全不通就回落控制台 */
+export function pickHub(dev, rttMap, hostHeader) {
+  const entries = wgEntries(hostHeader);
+  if (!entries.length) return null;
+  let best = null;
+  for (const e of entries) {
+    const rtt = Number(rttMap[e.id] || 0);
+    if (rtt > 0 && (!best || rtt < best.rtt)) best = { ...e, rtt };
+  }
+  const fallback = entries.find(e => e.id === "console") || entries[0];
+  return best || { ...fallback, rtt: 0 };
 }
 
 /** 控制台实际下发给某台设备的「对端表」——用来在面板上看完整路由 */
@@ -2603,6 +2642,7 @@ ingress:
         throw new Error("这台中继没有公网地址，先在中继节点里填 addr");
       }
       const remotePort = Number(body?.port) || 51821;
+      db.prepare("UPDATE relays SET borrow_port = ? WHERE id = ?").run(remotePort, row.id);
       const frps = [
         "# 在中继机（有公网 IP）上执行：开 frps 并放行 UDP",
         "mkdir -p /etc/frp && cat >/etc/frp/frps.toml <<'EOF'",

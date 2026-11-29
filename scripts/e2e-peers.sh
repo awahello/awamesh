@@ -73,8 +73,24 @@ PORT="$("$WG" show "$IFACE" listen-port 2>/dev/null || echo 51820)"
 # 监听端口（ss 优先，OpenWrt 用 netstat）
 LPORTS="$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | awk 'NR>1 {n=split($4,a,":"); if (a[n] ~ /^[0-9]+$/) print a[n]}' | sort -un | grep -v -x -e 51820 -e "$PORT" | tr '\n' ',' | sed 's/,$//' || true)"
 
+# 测到各入口的 RTT（控制台 + 各中继借出的入口），用于择优
+HUBS="$(http_get "$SERVER/api/join/hubs?format=shell" 2>/dev/null || true)"
+RTTS=""
+if [ -n "$HUBS" ]; then
+  while read -r HID HEP; do
+    [ -z "$HID" ] && continue
+    HIP="$(printf '%s' "$HEP" | cut -d: -f1)"
+    HT="$(ping -c 1 -W 1 "$HIP" 2>/dev/null | grep -o 'time=[0-9.]*' | head -1 | cut -d= -f2)"
+    [ -n "$HT" ] || HT=0
+    RTTS="$RTTS$HID:$HT,"
+  done <<EOF
+$HUBS
+EOF
+  RTTS="$(printf '%s' "$RTTS" | sed 's/,$//')"
+fi
+
 if [ -n "$PUBIP" ]; then
-  http_post "$SERVER/api/join/hit" "{\"endpoint\":\"$PUBIP:$PORT\",\"ts\":\"$TSIP\",\"lan\":\"$LAN\",\"lanip\":\"$LANIP\",\"ports\":\"$LPORTS\"}" >/dev/null 2>&1 || true
+  http_post "$SERVER/api/join/hit" "{\"endpoint\":\"$PUBIP:$PORT\",\"ts\":\"$TSIP\",\"lan\":\"$LAN\",\"lanip\":\"$LANIP\",\"ports\":\"$LPORTS\",\"hubRtt\":\"$RTTS\"}" >/dev/null 2>&1 || true
 fi
 
 CODE="$(http_code_get "$SERVER/api/join/state?format=shell" /tmp/awa.state)"
