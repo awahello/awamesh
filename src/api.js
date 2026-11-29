@@ -348,8 +348,8 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
     effective = `${self.ts_ip}:51820`;
   }
 
-  db.prepare("UPDATE devices SET endpoint = ?, reported_endpoint = ?, wg_port = ?, last_hit = ? WHERE id = ?")
-    .run(effective, epFull, Number(port) || null, now(), self.id);
+  db.prepare("UPDATE devices SET endpoint = ?, reported_endpoint = ?, wg_port = ?, last_hit = ?, last_seen = ? WHERE id = ?")
+    .run(effective, epFull, Number(port) || null, now(), now(), self.id);
 
   if (isManaged() && peer?.public_key) {
     if (self.via_ts && self.ts_ip) await wg.setEndpoint(peer.public_key, `${self.ts_ip}:51820`);
