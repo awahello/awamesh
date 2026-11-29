@@ -211,9 +211,10 @@ export async function peersForNode(nodeToken, hostHeader) {
       try { dead = JSON.parse(self.peer_health || "{}"); } catch { /* ignore */ }
       // 直连只有在「全局开了 + 这台允许 + 上一轮握手成功」三者都满足时才用；
       // 任何一项不满足一律走控制台（能通优先于快）。
-      // 一律走控制台：直连需要双方都能被对方连上，NAT/代理环境下几乎不成立，
-      // 试错成本远高于多一跳的延迟。要直连请显式给两台都开 p2p 并确认双向可达。
-      const usable = p2pGlobal && r.p2p !== 0 && dead[r.public_key] === 1;
+      // 固定走控制台，不做任何「自动切直连」的尝试。
+      // 之前按上一轮握手结果来回切，会出现「好两分钟又断」的抖动：
+      // 切直连 → 不通 → 下一轮切回 → 又通 → 再切走…… 用户体验就是反复掉线。
+      const usable = false;
       const direct = usable ? (liveEp.get(r.public_key) || dbEp) : "";
       const isMyHub = hubDev && r.id === hubDev.id;
       const meshNet = (cfg.meshCidr || "10.88.0.0/24");
