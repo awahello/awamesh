@@ -535,9 +535,12 @@ const server = http.createServer(async (req, res) => {
         "#!/bin/sh",
         `IFACE="\${IFACE:-awa0}"`,
         `SELF_IP=${q(data.self.address)}`,
-        `FWD=${roles.includes("gateway") ? 1 : 0}`,
+        `FWD=${roles.includes("gateway") || roles.includes("hub") ? 1 : 0}`,
         `command -v wg >/dev/null 2>&1 || exit 0`,
         `[ "$FWD" = 1 ] && { sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true; }`,
+        `if [ "$FWD" = 1 ] && command -v iptables >/dev/null 2>&1; then`,
+        `  iptables -C FORWARD -i "$IFACE" -o "$IFACE" -j ACCEPT 2>/dev/null || iptables -I FORWARD -i "$IFACE" -o "$IFACE" -j ACCEPT 2>/dev/null || true`,
+        `fi`,
       ];
       for (const x of data.peers) {
         const ep = x.endpoint && x.endpoint !== "-" ? `endpoint ${q(x.endpoint)} ` : "";
