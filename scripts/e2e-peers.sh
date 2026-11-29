@@ -119,29 +119,11 @@ CODE="$(http_code_get "$SERVER/api/join/state?format=shell" /tmp/awa.state)"
 case "$CODE" in
   200) ;;
   401|403)
-# 连续 3 次 401 才自毁，避免一次抖动/网关错误把已接入的节点清掉
-    C="$(cat /tmp/awa.401 2>/dev/null || echo 0)"
-    C=$((C + 1)); echo "$C" > /tmp/awa.401
-    if [ "$C" -lt 3 ]; then echo "awamesh: 凭据校验失败（第 $C 次），暂不清理" >&2; exit 0; fi
-    echo "awamesh: 凭据已失效（设备被删除或吊销），正在清理本机配置" >&2
-    command -v wg-quick >/dev/null 2>&1 && wg-quick down "$IFACE" >/dev/null 2>&1 || true
-    "$IPBIN" link del "$IFACE" >/dev/null 2>&1 || true
-    rm -f "/etc/wireguard/$IFACE.conf" /etc/wireguard/awa.token /etc/wireguard/awa.iface
-    if command -v systemctl >/dev/null 2>&1; then
-      systemctl disable --now awa-peers.timer >/dev/null 2>&1 || true
-      rm -f /etc/systemd/system/awa-peers.timer /etc/systemd/system/awa-peers.service
-      systemctl daemon-reload >/dev/null 2>&1 || true
-    fi
-    if [ -f /etc/init.d/awa-peers ]; then
-      /etc/init.d/awa-peers disable >/dev/null 2>&1 || true
-      /etc/init.d/awa-peers stop >/dev/null 2>&1 || true
-      rm -f /etc/init.d/awa-peers
-    fi
-    crontab -l 2>/dev/null | grep -v awa-peers | crontab - 2>/dev/null || true
-    rm -f /usr/local/bin/awa-peers
+# 凭据失效时**绝不自毁**：旧命令/轮换都会造成 401，之前会误删整台配置
+    echo "awamesh: 凭据校验失败（401/403）——设备可能被删除或 token 已轮换" >&2
+    echo "awamesh: 请回面板用【当前】设备的「部署」重新生成命令再跑一次" >&2
+    echo "$(date) 401 unauthorized" >> /var/log/awa-peers.log 2>/dev/null || true
     exit 0
-    ;;
-  *) exit 0 ;;
 esac
 
 sh /tmp/awa.state >/dev/null 2>&1 || true
@@ -200,12 +182,12 @@ EOF
   echo "  ✓ 已启用 awa-peers.timer（每 60 秒）"
 elif [ -f /etc/crontabs/root ]; then
   # OpenWrt：busybox cron，配置文件是 /etc/crontabs/root
-  grep -q awa-peers /etc/crontabs/root 2>/dev/null ||     echo "*/1 * * * * $BINDIR/awa-peers >/dev/null 2>&1" >> /etc/crontabs/root
+  grep -q awa-peers /etc/crontabs/root 2>/dev/null ||     echo "*/1 * * * * $BINDIR/awa-peers >> /var/log/awa-peers.log 2>&1" >> /etc/crontabs/root
   /etc/init.d/cron enable >/dev/null 2>&1 || true
   /etc/init.d/cron restart >/dev/null 2>&1 || true
   echo "  ✓ 已写入 /etc/crontabs/root 并重启 cron（每 60 秒）"
 elif command -v crontab >/dev/null 2>&1; then
-  (crontab -l 2>/dev/null | grep -v awa-peers; echo "*/1 * * * * $BINDIR/awa-peers >/dev/null 2>&1") | crontab - 2>/dev/null || true
+  (crontab -l 2>/dev/null | grep -v awa-peers; echo "*/1 * * * * $BINDIR/awa-peers >> /var/log/awa-peers.log 2>&1") | crontab - 2>/dev/null || true
   echo "  ✓ 已写入 crontab（每 60 秒）"
 fi
 
