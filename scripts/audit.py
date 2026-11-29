@@ -1,6 +1,8 @@
 import io, re
 
 app = io.open("public/app.js", encoding="utf-8").read()
+# 模板字符串里的 ${...} 先换成 VAR，避免把表达式当路径片段（/api/xxx/${id} → /api/xxx/VAR）
+app = re.sub(r"\$\{[^}]*\}", "VAR", app)
 api_src = io.open("src/api.js", encoding="utf-8").read()
 srv = io.open("src/server.js", encoding="utf-8").read()
 
