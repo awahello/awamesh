@@ -402,6 +402,36 @@ export function connectionHistory(deviceId, days = 3) {
 
 
 
+
+/** 单机全端口扫描（1-65535）：找出这台机器上所有在监听的服务 */
+export async function scanHostFull(host, timeoutMs = 160) {
+  const net = await import("node:net");
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(String(host || ""))) throw new Error("要一个 IP");
+  const open = [];
+  let next = 1;
+  const step = () => new Promise((resolve) => {
+    const port = next++;
+    if (port > 65535) return resolve();
+    const sock = new net.Socket();
+    let done = false;
+    const fin = (ok) => {
+      if (done) return; done = true;
+      try { sock.destroy(); } catch { /* ignore */ }
+      if (ok) open.push(port);
+      resolve();
+    };
+    sock.setTimeout(timeoutMs);
+    sock.once("connect", () => fin(true));
+    sock.once("timeout", () => fin(false));
+    sock.once("error", () => fin(false));
+    sock.connect(port, host);
+  });
+  const worker = async () => { while (next <= 65535) await step(); };
+  await Promise.all(Array.from({ length: 400 }, worker));
+  open.sort((a, b) => a - b);
+  return { host, open, scanned: 65535 };
+}
+
 /** 扫整个 /24 网段找开着的服务（并发 40，超时 400ms） */
 export async function scanSubnet(cidr, ports, focusIp) {
   const net = await import("node:net");
@@ -1533,6 +1563,10 @@ export async function api(req, res, url, body) {
     const host = String(body?.host || dev?.mesh_ip || "").trim();
     if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) throw new Error("要一个 IP（设备 mesh 地址或内网地址）");
     return scanPorts(host, String(body?.ports || "").split(/[,\s]+/).filter(Boolean));
+  }
+
+  if (url.pathname === "/api/scan-full" && method === "POST") {
+    return scanHostFull(String(body?.host || "").trim());
   }
 
   if (url.pathname === "/api/scan-subnet" && method === "POST") {

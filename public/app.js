@@ -1081,6 +1081,7 @@ async function viewPublishPage(main) {
         <button class="btn" id="pvProbe">探活所有服务</button>
         <button class="btn" id="pvDiscover">自动发现服务</button>
         <button class="btn" id="pvScanLan">扫整个内网</button>
+        <button class="btn" id="pvScanFull">全端口扫描</button>
         <datalist id="pvSuggest"></datalist>
       </div>
       <div id="pvFound" style="margin-top:8px"></div>
@@ -1223,6 +1224,38 @@ async function viewPublishPage(main) {
     runDiscover();
   };
 
+  const scanFull = main.querySelector("#pvScanFull");
+  if (scanFull) scanFull.onclick = async () => {
+    const picked = order.map(i => list[Number(i)]).filter(Boolean);
+    if (!picked.length) return toast("先选一台设备", true);
+    const all = [];
+    scanFull.disabled = true; scanFull.textContent = "扫描中…";
+    try {
+      for (const d of picked) {
+        const r = await api("/api/scan-full", { method: "POST", body: JSON.stringify({ host: d.mesh_ip }) }).catch(() => null);
+        (r?.open || []).forEach(pt => all.push(`${d.mesh_ip}:${pt}`));
+      }
+      const uniq = [...new Set(all)];
+      const dl = main.querySelector("#pvSuggest");
+      dl.innerHTML = uniq.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+      const box = main.querySelector("#pvFound");
+      if (box) {
+        box.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">全端口扫描 ${uniq.length} 个服务，点一下填入：</div><div id="pvChipsFull"></div>`;
+        renderChips(box.querySelector("#pvChipsFull"), uniq, (hp) => {
+          const [h, pt] = String(hp).split(":");
+          const firstIdx = order[0] ?? "0";
+          const ipEl = main.querySelector(`.pvIp[data-i="${firstIdx}"]`);
+          const portEl = main.querySelector(`.pvPort[data-i="${firstIdx}"]`);
+          if (ipEl) ipEl.value = h;
+          if (portEl && pt) portEl.value = pt;
+          preview();
+          toast("已填入 " + hp);
+        });
+      }
+      toast(uniq.length ? `全端口扫到 ${uniq.length} 个` : "没扫到");
+    } finally { scanFull.disabled = false; scanFull.textContent = "全端口扫描"; }
+  };
+
   const scanLan = main.querySelector("#pvScanLan");
   if (scanLan) scanLan.onclick = async () => {
     const picked = order.map(i => list[Number(i)]).filter(Boolean);
@@ -1341,7 +1374,7 @@ async function viewSites(main) {
         </select>
         <input id="scIp" placeholder="或直接填内网 IP（如 10.0.0.109）" style="flex:1;min-width:160px;padding:6px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:12px">
         <input id="scExtra" placeholder="额外端口（可选）：65000,7000" style="min-width:170px;padding:6px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:12px">
-        <button class="btn" id="scGo">扫描端口</button>
+        <button class="btn" id="scGo">全端口扫描</button>
         <button class="btn" id="scSub">扫整个内网</button>
       </div>
       <div id="scHint" class="dim" style="font-size:11px;margin-bottom:6px"></div>
