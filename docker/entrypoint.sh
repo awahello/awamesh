@@ -18,6 +18,13 @@ if [ "$(id -u)" = "0" ]; then
   # 托管 WireGuard 接口需要 CAP_NET_ADMIN，必须是 root —— 非 root 进程的有效能力会被清空，
   # 即使容器给了 privileged / cap_add 也会报 RTNETLINK: Operation not permitted。
   # 只想跑面板不要接口：AWA_WG_ENABLE=0 降权到 node。
+  # 跨节点转发必须开：节点 A → 控制台 → 节点 B 全靠它
+  sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
+  sysctl -w net.ipv4.conf.all.forwarding=1 >/dev/null 2>&1 || true
+  if command -v iptables >/dev/null 2>&1; then
+    iptables -C FORWARD -j ACCEPT 2>/dev/null || iptables -I FORWARD -j ACCEPT 2>/dev/null || true
+  fi
+
   if [ "${AWA_WG_ENABLE:-1}" = "1" ]; then
     exec node --no-warnings src/server.js
   fi
