@@ -420,6 +420,8 @@ export function startScanJob(host) {
   scanHostFull(host, 160).then((r) => {
     job.state = "done";
     job.open = r.open;
+    job.reachable = r.reachable;
+    job.hint = r.hint || "";
     job.done = 65535;
   }).catch((e) => {
     job.state = "error";
@@ -431,7 +433,8 @@ export function startScanJob(host) {
 export function scanJobStatus(id) {
   const job = scanJobs.get(id);
   if (!job) throw Object.assign(new Error("任务不存在或已过期"), { status: 404 });
-  return { id: job.id, host: job.host, state: job.state, open: job.open, total: job.total, error: job.error || "" };
+  return { id: job.id, host: job.host, state: job.state, open: job.open, total: job.total,
+    error: job.error || "", reachable: job.reachable, hint: job.hint || "" };
 }
 
 /** 单机全端口扫描（1-65535）：找出这台机器上所有在监听的服务 */
@@ -460,7 +463,21 @@ export async function scanHostFull(host, timeoutMs = 160) {
   const worker = async () => { while (next <= 65535) await step(); };
   await Promise.all(Array.from({ length: 400 }, worker));
   open.sort((a, b) => a - b);
-  return { host, open, scanned: 65535 };
+
+  let reachable = open.length > 0;
+  let hint = "";
+  if (!reachable) {
+    // 一个端口都没连上：先判断是不是"根本到不了"，而不是"真的没服务"
+    try {
+      const { execFileSync } = await import("node:child_process");
+      execFileSync("ping", ["-c", "1", "-W", "2", host], { stdio: "ignore", timeout: 4000 });
+      reachable = true;
+    } catch {
+      reachable = false;
+      hint = "控制台到这台机器不通：如果它在内网，先在这台设备的 ⋯ 菜单里点「发布内网网段」";
+    }
+  }
+  return { host, open, scanned: 65535, reachable, hint };
 }
 
 /** 扫整个 /24 网段找开着的服务（并发 40，超时 400ms） */

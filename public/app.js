@@ -1026,7 +1026,7 @@ async function fullScan(el, host, onDone) {
     for (let i = 0; i < 90; i++) {
       await new Promise(r => setTimeout(r, 2000));
       const st = await api(`/api/scan-full?id=${encodeURIComponent(job.id)}`);
-      if (st.state === "done") { onDone(st.open || []); return; }
+      if (st.state === "done") { onDone(st.open || [], st); return; }
       if (st.state === "error") { if (el) el.textContent = st.error || "扫描失败"; return; }
       if (el) el.textContent = `全端口扫描 ${host} 进行中…（${i * 2 + 2}s）`;
     }
@@ -1571,8 +1571,13 @@ async function viewSites(main) {
     if (!host) return toast("选一台设备或填 IP", true);
     scBtn.disabled = true; scBtn.textContent = "扫描中…";
     try {
-      await fullScan(out, host, (open) => {
-        if (!open.length) { out.textContent = `${host} 没有任何端口在监听`; return; }
+      await fullScan(out, host, (open, st) => {
+        if (!open.length) {
+          out.innerHTML = st && st.reachable === false
+            ? `<span style="color:var(--warn)">控制台到 ${esc(host)} 不通</span> —— 这台在内网的话，先去「设备 → openwrt → ⋯ → 发布内网网段（10.0.0.0/16）」，再扫一次`
+            : `${esc(host)} 没有任何端口在监听`;
+          return;
+        }
         out.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">${esc(host)} 共 ${open.length} 个端口，点一下加为源站：</div><div id="scChipsFull"></div>`;
         renderChips(out.querySelector("#scChipsFull"),
           open.map(pt => ({ label: `${host}:${pt}`, host, port: pt })),
