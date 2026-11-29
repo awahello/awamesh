@@ -27,6 +27,11 @@ if [ "$(id -u)" = "0" ]; then
   sysctl -w net.ipv4.conf.all.forwarding=1 >/dev/null 2>&1 || true
   if command -v iptables >/dev/null 2>&1; then
     iptables -C FORWARD -j ACCEPT 2>/dev/null || iptables -I FORWARD -j ACCEPT 2>/dev/null || true
+    # hub 模式的关键：节点之间的流量在控制台做 SNAT（源改成控制台的 mesh IP）。
+    # 这样接收方只需要回给控制台，不依赖它是否认识发送方的 /32，
+    # 也不会因为对方的 allowed-ips 不全而丢回包。
+    iptables -t nat -C POSTROUTING -o awa0 -s 10.88.0.0/24 -d 10.88.0.0/24 -j MASQUERADE 2>/dev/null \
+      || iptables -t nat -A POSTROUTING -o awa0 -s 10.88.0.0/24 -d 10.88.0.0/24 -j MASQUERADE 2>/dev/null || true
   fi
 
   if [ "${AWA_WG_ENABLE:-1}" = "1" ]; then
