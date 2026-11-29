@@ -100,9 +100,19 @@ if grep -q "__KEEP_PRIVATE_KEY__" "$TMP" 2>/dev/null; then
   fi
 
   if [ -z "$OLDKEY" ]; then
-    rm -f "$TMP"
-    echo "    已检查：$CONF、/etc/wireguard/*.conf、活着的 wg 接口、UCI —— 都没有这台设备原来的私钥" >&2
-    die "这台机器上找不到原私钥。要么它从没加入过（用面板「加入链接」），要么私钥被删了（只能重新加入）"
+    echo "    本机找不到原私钥（查过 conf / 活接口 / UCI），改为生成新密钥并重新登记"
+    OLDKEY="$(wg genkey)"
+    NEWPUB="$(printf '%s' "$OLDKEY" | wg pubkey)"
+    RK="$(curl -sS -X POST --max-time 15 -H "Authorization: Bearer $TOKEN" \
+      -H 'Content-Type: application/json' -d "{\"pubkey\":\"$NEWPUB\"}" \
+      "$SERVER/api/join/rekey" 2>/dev/null || true)"
+    case "$RK" in
+      *'"ok":true'*) echo "    已在控制台重新登记公钥（地址不变，仍在 10.88.0.0/24 内）" ;;
+      *)
+        rm -f "$TMP"
+        echo "    控制台返回：$(printf '%s' "$RK" | head -c 200)" >&2
+        die "重新登记失败：控制台不认这个凭据（设备可能已被删除）" ;;
+    esac
   fi
   sed -i "s#__KEEP_PRIVATE_KEY__#$OLDKEY#" "$TMP" 2>/dev/null || {
     sed "s#__KEEP_PRIVATE_KEY__#$OLDKEY#" "$TMP" > "$TMP.2" && mv "$TMP.2" "$TMP"

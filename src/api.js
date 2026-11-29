@@ -1186,6 +1186,31 @@ export function deployConfig(token, req) {
 }
 
 
+
+/** 重新登记节点的公钥（私钥丢了/换机器时用）：凭 node_token，不需要暴露旧私钥 */
+export async function rekeyDevice(nodeToken, newPub) {
+  const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
+  const dev = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
+  if (!dev) throw Object.assign(new Error("凭据无效"), { status: 401 });
+  if (dev.revoked_at) throw Object.assign(new Error("设备已吊销"), { status: 401 });
+  const peer = db.prepare("SELECT * FROM wg_peers WHERE device_id = ?").get(dev.id);
+  if (!peer) throw new Error("这台没有对端记录");
+
+  const pub = String(newPub || "").trim();
+  if (!/^[A-Za-z0-9+/]{42,44}=?$/.test(pub)) throw new Error("公钥格式不对");
+
+  const oldPub = peer.public_key;
+  db.prepare("UPDATE wg_peers SET public_key = ? WHERE device_id = ?").run(pub, dev.id);
+
+  if (isManaged()) {
+    try { await wg.removePeer(oldPub); } catch { /* ignore */ }
+    try { await wg.addPeer(pub, peer.address); } catch { /* ignore */ }
+    try { await wg.setAllowedIps(pub, allowedFor(dev)); } catch { /* ignore */ }
+  }
+  addEvent("device", `${dev.name} 重新登记公钥（原私钥丢失）`, dev.id);
+  return { ok: true, name: dev.name, address: peer.address };
+}
+
 /** 中继机自检：凭据有效且仍启用才返回，否则让那台机器卸载自己 */
 export function relayAlive(token) {
   const hash = crypto.createHash("SHA256").update(String(token || "")).digest("hex");

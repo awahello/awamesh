@@ -6,7 +6,7 @@ import { startConnector, stopConnector, connectorStatus } from "./connector.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cfg, log } from "./config.js";
-import { api, joinPeer, peersForNode, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding } from "./api.js";
+import { api, joinPeer, peersForNode, rekeyDevice, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding } from "./api.js";
 import { pruneSamples } from "./db.js";
 import { startProxy, probeSites } from "./proxy.js";
 import { seedIfEmpty, pruneEvents, addEvent, demoHeartbeat, clearDemo } from "./db.js";
@@ -345,7 +345,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 已登录会话的写操作必须同源（挡 CSRF）
-  if (p.startsWith("/api/") && req.method !== "GET" && p !== "/api/login" && p !== "/api/join" && p !== "/api/join/hit") {
+  if (p.startsWith("/api/") && req.method !== "GET" && p !== "/api/login" && p !== "/api/join" && p !== "/api/join/hit" && p !== "/api/join/rekey") {
     if (!sameOriginOk(req)) {
       addEvent("auth", `拒绝跨站写请求（${ip} → ${p}）`);
       return json(res, 403, { error: "跨站请求被拒绝" });
@@ -381,6 +381,12 @@ const server = http.createServer(async (req, res) => {
         backend: backend().name,
         needsLogin: true,
       });
+    }
+
+    if (p === "/api/join/rekey" && req.method === "POST") {
+      const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+      const body = await readBody(req);
+      return json(res, 200, await rekeyDevice(token, body?.pubkey));
     }
 
     if (p === "/api/join" && req.method === "POST") {
