@@ -2124,7 +2124,8 @@ ingress:
       }
       // 顺手把它设成 WG 入口（借出 51821/udp）并下发 frps 安装任务，做到「勾一下就自动接好」
       const borrowPort = 51821;
-      db.prepare("UPDATE relays SET borrow_port = ? WHERE id = ?").run(borrowPort, rid);
+      const fpToken = crypto.randomBytes(12).toString("hex");
+      db.prepare("UPDATE relays SET borrow_port = ?, frp_token = ? WHERE id = ?").run(borrowPort, fpToken, rid);
       if (dev.endpoint) {
         const script = [
           "#!/bin/sh",
@@ -2132,7 +2133,7 @@ ingress:
           "command -v docker >/dev/null 2>&1 || { echo '没有 docker，跳过'; exit 0; }",
           "docker rm -f awa-frps >/dev/null 2>&1 || true",
           "mkdir -p /etc/frp",
-          "printf 'bindPort = 7000\\n' > /etc/frp/frps.toml",
+          "printf 'bindPort = 7000\\nauth.token = \"${fpToken}\"\\n' > /etc/frp/frps.toml",
           `docker run -d --name awa-frps --restart unless-stopped -p 7000:7000 -p \${PORT}:\${PORT}/udp \\`,
           "  -v /etc/frp/frps.toml:/etc/frp/frps.toml snowdreamtech/frps:latest -c /etc/frp/frps.toml",
           "sleep 2; docker ps --filter name=awa-frps --format '{{.Status}}'",
@@ -2703,10 +2704,12 @@ ingress:
       }
       const remotePort = Number(body?.port) || 51821;
       db.prepare("UPDATE relays SET borrow_port = ? WHERE id = ?").run(remotePort, row.id);
+      const fpToken = body?.frpToken ? String(body.frpToken) : crypto.randomBytes(12).toString("hex");
       const frps = [
         "# 在中继机（有公网 IP）上执行：开 frps 并放行 UDP",
         "mkdir -p /etc/frp && cat >/etc/frp/frps.toml <<'EOF'",
         `bindPort = 7000`,
+        `auth.token = "${fpToken}"`,
         "EOF",
         "docker rm -f awa-frps >/dev/null 2>&1 || true",
         `docker run -d --name awa-frps --restart unless-stopped -p 7000:7000 -p ${remotePort}:${remotePort}/udp \\`,
@@ -2718,6 +2721,7 @@ ingress:
         "mkdir -p /etc/frp && cat >/etc/frp/frpc.toml <<'EOF'",
         `serverAddr = "${host}"`,
         "serverPort = 7000",
+        `auth.token = "${fpToken}"`,
         "",
         "[[proxies]]",
         'name = "wg"',
@@ -2739,7 +2743,7 @@ ingress:
           "command -v docker >/dev/null 2>&1 || { echo '没有 docker，装不了 frps'; exit 1; }",
           "docker rm -f awa-frps >/dev/null 2>&1 || true",
           "mkdir -p /etc/frp",
-          'printf \'bindPort = 7000\\n\' > /etc/frp/frps.toml',
+          'printf \'bindPort = 7000\\nauth.token = \"${fpToken}\"\\n\' > /etc/frp/frps.toml',
           `docker run -d --name awa-frps --restart unless-stopped -p 7000:7000 -p \${PORT}:\${PORT}/udp \\`,
           "  -v /etc/frp/frps.toml:/etc/frp/frps.toml snowdreamtech/frps:latest -c /etc/frp/frps.toml",
           "sleep 2; docker ps --filter name=awa-frps --format '{{.Status}}'",
@@ -2747,8 +2751,26 @@ ingress:
         task = enqueueTask(row.device_id, `安装 frps（UDP ${remotePort}）`, script);
       }
 
+      let client = null;
+      const token = body?.frpToken ? String(body.frpToken) : crypto.randomBytes(12).toString("hex");
+      db.prepare("UPDATE relays SET frp_token = ? WHERE id = ?").run(token, row.id);
+      if (body?.autoClient !== false) {
+        try {
+          client = await startFrpc({
+            serverAddr: host.split(":")[0],
+            serverPort: 7000,
+            token,
+            wgPort: remotePort,
+            panelPort: Number(body?.panelPort) || 18443,
+          });
+        } catch (e) {
+          client = { running: false, error: e.message };
+        }
+      }
+
       return {
         relay: row.name,
+        client,
         task,
         endpoint: `${host}:${remotePort}`,
         frps, frpc,

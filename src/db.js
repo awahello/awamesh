@@ -107,6 +107,7 @@ try { db.exec("ALTER TABLE devices ADD COLUMN lan_ip TEXT"); } catch {}
 // 节点上报的本机监听端口（面板直接给出候选，不用扫）
 try { db.exec("ALTER TABLE devices ADD COLUMN listen_ports TEXT"); } catch {}
 try { db.exec("ALTER TABLE relays ADD COLUMN borrow_port INTEGER"); } catch {}
+try { db.exec("ALTER TABLE relays ADD COLUMN frp_token TEXT"); } catch {}
 // 节点测到的「到各入口的 RTT」与当前选中的入口
 try { db.exec("ALTER TABLE devices ADD COLUMN hub_rtt TEXT"); } catch {}
 try { db.exec("ALTER TABLE devices ADD COLUMN hub_endpoint TEXT"); } catch {}
