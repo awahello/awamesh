@@ -381,6 +381,14 @@ export async function sampleConnections() {
       addEvent("device", `${r.name} 定时重试直连`, r.id);
     }
   }
+  // 内置中继的流量 = 所有对端收发之和（控制台就是星型中心）
+  if (dump.length) {
+    const bytes = dump.reduce((a, p) => a + (p.rx || 0) + (p.tx || 0), 0);
+    try {
+      db.prepare("UPDATE relays SET used_gb = ? WHERE id = 'r_builtin'").run(Math.round((bytes / 1024 ** 3) * 100) / 100);
+    } catch { /* ignore */ }
+  }
+
   return n;
 }
 
@@ -436,7 +444,15 @@ export async function scanSubnet(cidr, ports, focusIp) {
     }
   }
 
-  const plist = [...new Set((ports && ports.length ? ports : [22, 80, 443, 3000, 5000, 8000, 8080, 8443, 9000, 9090, 5244]).map(Number).filter(Boolean))];
+  const reported = (() => {
+    const own = db.prepare("SELECT listen_ports, lan_ip, mesh_ip FROM devices WHERE revoked_at IS NULL").all()
+      .find(d => String(d.lan_ip || "").split(",").includes(focusIp) || d.mesh_ip === focusIp);
+    return own ? String(own.listen_ports || "").split(",").map(Number).filter(Boolean) : [];
+  })();
+  const plist = [...new Set([
+    ...(ports && ports.length ? ports : [22, 80, 443, 3000, 5000, 8000, 8080, 8443, 9000, 9090, 5244]),
+    ...reported,
+  ].map(Number).filter(Boolean))];
   const hosts = [];
   for (let i = 1; i <= 254; i++) hosts.push(`${target3}.${i}`);
 
@@ -1858,22 +1874,8 @@ ingress:
     const host = tsHostname(`${dev.name}-awa`);
     const loginArg = p.loginServer ? ` --login-server '${p.loginServer}'` : "";
 
-    // 一条自包含脚本：没装就装（OpenWrt 用 opkg，其余用官方脚本），再 up，并带超时与诊断
-    // 失败时的统一诊断：把最常见的原因直接写在提示里，省得来回猜
-    const diag = [
-      "  || {",
-      "       echo '✗ 加入失败/超时，诊断：'",
-      "       tailscale status 2>&1 | head -20",
-      "       echo ''",
-      "       echo '常见原因：'",
-      "       echo '  1) key 已用过或没勾 Reusable → 后台重新生成（务必勾 Reusable）'",
-      "       echo '  2) 提示 nodekey already exists → tailscale logout 后再试，或换 hostname'",
-      "       echo '  3) 提示 context canceled / NoState → 上一次被 Ctrl-C 打断，先 logout'",
-      "       exit 1",
-      "     }",
-    ];
-
-    const cmd = [
+    // 一条自包含脚本：没装就装；up 放后台跑 + 轮询状态，前端不会卡住
+    const mk = (extra) => [
       "set -e",
       "if ! command -v tailscale >/dev/null 2>&1; then",
       "  if command -v opkg >/dev/null 2>&1; then",
@@ -1883,22 +1885,27 @@ ingress:
       "    curl -fsSL https://tailscale.com/install.sh | sh",
       "  fi",
       "fi",
-      "# 上一次可能被 Ctrl-C 打断，留下 NoState 残留：先登出（失败无所谓）",
       "tailscale logout >/dev/null 2>&1 || true",
-      `timeout 45 tailscale up --timeout=20s --authkey '${p.authkey}' --hostname '${host}'${loginArg} --accept-routes --reset \\`,
-      ...diag,
-      "echo '✓ 已加入 tailnet：'$(tailscale ip -4 | head -1)",
+      "# up 放后台：它可能一直等控制面，前台会像卡死",
+      `tailscale up --authkey '${p.authkey}' --hostname '${host}'${loginArg} --accept-routes${extra} --reset >/tmp/tsup.log 2>&1 &`,
+      "TS_PID=$!",
+      "for i in $(seq 1 25); do",
+      "  sleep 1",
+      "  IP=$(tailscale ip -4 2>/dev/null | head -1)",
+      '  if [ -n "$IP" ]; then echo "✓ 已加入 tailnet：$IP"; kill $TS_PID 2>/dev/null || true; exit 0; fi',
+      "done",
+      'echo "✗ 25 秒内没拿到 100.x 地址，说明连不上 Tailscale 控制面（国内常见）"',
+      'echo "--- tailscale status ---"',
+      "tailscale status 2>&1 | head -10 || true",
+      'echo "--- up 日志 ---"',
+      "tail -5 /tmp/tsup.log 2>/dev/null || true",
+      "kill $TS_PID 2>/dev/null || true",
+      'echo "结论：这条路在你的网络下不可用，请改用中继(derper)或 frp 借端口"',
+      "exit 1",
     ].join("\n");
 
-    // OpenWrt 专用：netfilter 模式常需要 off，否则会和 mwan3/fw4 打架
-    const owrt = [
-      "opkg update && opkg install tailscale",
-      "/etc/init.d/tailscale enable && /etc/init.d/tailscale start",
-      "tailscale logout >/dev/null 2>&1 || true",
-      `timeout 45 tailscale up --timeout=20s --authkey '${p.authkey}' --hostname '${host}'${loginArg} --accept-routes --netfilter-mode=off --reset \\`,
-      ...diag,
-      "echo '✓ '$(tailscale ip -4 | head -1)",
-    ].join("\n");
+    const cmd = mk("");
+    const owrt = mk(" --netfilter-mode=off");
 
     addEvent("device", `为 ${dev.name} 生成 Tailscale 加入命令`, seg[1]);
     return { command: cmd, openwrt: owrt, hostname: host, installed: !!dev.ts_ip, tsIp: dev.ts_ip || "" };

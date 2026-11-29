@@ -466,7 +466,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, await updateNodeEndpoint(token, body?.endpoint, body?.port, body?.ts, body?.lan, body?.lanip, body?.ports));
     }
 
-    const dp = p.match(/^\/dp\/(dp_[a-z0-9]{8,})$/i);
+    const dp = p.match(/^\/dp\/((?:dp_|nt_)[a-z0-9]{8,})$/i);
     if (dp && req.method === "GET") {
       const tpl = fs.readFileSync(new URL("./assets/deploy.sh", import.meta.url), "utf8");
       const base = publicBase(req);
@@ -485,7 +485,7 @@ const server = http.createServer(async (req, res) => {
       return res.end(out);
     }
 
-    const dpWin = p.match(/^\/dp\/(dp_[a-z0-9]{8,})\/windows$/i);
+    const dpWin = p.match(/^\/dp\/((?:dp_|nt_)[a-z0-9]{8,})\/windows$/i);
     if (dpWin && req.method === "GET") {
       const tpl = fs.readFileSync(new URL("./assets/deploy.ps1", import.meta.url), "utf8");
       const base = publicBase(req);
@@ -496,7 +496,7 @@ const server = http.createServer(async (req, res) => {
 
     if (p === "/api/deploy/config" && req.method === "GET") {
       const token = url.searchParams.get("token") || "";
-      if (!/^dp_[a-z0-9]{8,}$/i.test(token)) return json(res, 400, { error: "凭据格式不正确" });
+      if (!/^(?:dp_|nt_)[a-z0-9]{8,}$/i.test(token)) return json(res, 400, { error: "凭据格式不正确" });
       const r = deployConfig(token, req);
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
       return res.end(r.config);
