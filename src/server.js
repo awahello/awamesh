@@ -385,6 +385,17 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    const binM = p.match(/^\/api\/bin\/(frps|frpc)$/);
+    if (binM && req.method === "GET") {
+      // 把镜像里自带的 frp 二进制直接发给节点，别人不用再去 GitHub 下载
+      const fsx = await import("node:fs");
+      const cands = [`/usr/local/bin/${binM[1]}`, `/data/bin/${binM[1]}`];
+      const found = cands.find(f => { try { return fsx.statSync(f).size > 100000; } catch { return false; } });
+      if (!found) return json(res, 404, { error: "镜像里没有 frp 二进制" });
+      res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": fsx.statSync(found).size });
+      return fsx.createReadStream(found).pipe(res);
+    }
+
     if (p === "/api/join/task" && req.method === "GET") {
       const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
       const t = takeTask(token);
