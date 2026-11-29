@@ -198,7 +198,10 @@ export async function peersForNode(nodeToken, hostHeader) {
       const dbEp = r.endpoint
         ? (r.endpoint.includes(":") ? r.endpoint : `${r.endpoint}:${r.wg_port || 51820}`)
         : "";
-      const direct = p2pGlobal && r.p2p !== 0 ? (liveEp.get(r.public_key) || dbEp) : "";
+      let dead = {};
+      try { dead = JSON.parse(self.peer_health || "{}"); } catch { /* ignore */ }
+      const usable = p2pGlobal && r.p2p !== 0 && dead[r.public_key] !== 0;
+      const direct = usable ? (liveEp.get(r.public_key) || dbEp) : "";
       return {
         name: r.name,
         address: r.mesh_ip,
@@ -223,7 +226,7 @@ export async function peersForNode(nodeToken, hostHeader) {
 }
 
 /** 节点每次刷新时顺带上报自己的 endpoint（公网 IP 可能变） */
-export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCidr, lanIp, listenPorts, hubRtt) {
+export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCidr, lanIp, listenPorts, hubRtt, peerHealth) {
   const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
   const self = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
   if (!self) throw Object.assign(new Error("节点凭据无效"), { status: 401 });
@@ -236,6 +239,14 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
     const before = String(self.lan_cidr || "");
     db.prepare("UPDATE devices SET lan_cidr = ? WHERE id = ?").run(v || null, self.id);
     if (before !== (v || "")) syncAutoGateways().catch(() => {});
+  }
+
+  if (peerHealth) {
+    try {
+      const obj = JSON.parse(String(peerHealth));
+      db.prepare("UPDATE devices SET peer_health = ? WHERE id = ?")
+        .run(JSON.stringify(obj).slice(0, 4000), self.id);
+    } catch { /* 不是合法 JSON 就忽略 */ }
   }
 
   if (hubRtt) {
@@ -536,6 +547,21 @@ export function taskStatus(id) {
   const t = db.prepare("SELECT * FROM node_tasks WHERE id = ?").get(id);
   if (!t) throw Object.assign(new Error("任务不存在"), { status: 404 });
   return { id: t.id, title: t.title, status: t.status, output: t.output || "" };
+}
+
+
+/** 节点上报「每个对端是否握手成功」，用于逐对决定走直连还是走控制台 */
+export async function reportPeerHealth(nodeToken, map) {
+  const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
+  const dev = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
+  if (!dev) throw Object.assign(new Error("凭据无效"), { status: 401 });
+  const clean = {};
+  for (const [k, v] of Object.entries(map || {})) {
+    if (/^[A-Za-z0-9+/]{42,44}=?$/.test(k)) clean[k] = Number(v) ? 1 : 0;
+  }
+  db.prepare("UPDATE devices SET peer_health = ? WHERE id = ?")
+    .run(JSON.stringify(clean).slice(0, 4000), dev.id);
+  return { ok: true, peers: Object.keys(clean).length };
 }
 
 /** 到某个地址的链路诊断：路由 → ping → 常见端口 TCP，一次看清楚断在哪 */

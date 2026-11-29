@@ -76,6 +76,18 @@ LPORTS="$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | awk 'NR>1 {n=spli
 # 测到各入口的 RTT（控制台 + 各中继借出的入口），用于择优
 HUBS="$(http_get "$SERVER/api/join/hubs?format=shell" 2>/dev/null || true)"
 RTTS=""
+# 每个对端的握手健康：180 秒内有握手就算通；用于「逐对决定直连还是走控制台」
+PH=""
+for P in $(wg show "$IFACE" peers 2>/dev/null); do
+  HS="$(wg show "$IFACE" latest-handshakes 2>/dev/null | awk -v k="$P" '$1==k {print $2}')"
+  NOWS="$(date +%s)"
+  if [ -n "$HS" ] && [ "$HS" -gt 0 ] && [ $((NOWS - HS)) -lt 180 ]; then
+    PH="$PH\"$P\":1,"
+  else
+    PH="$PH\"$P\":0,"
+  fi
+done
+PH="{$(printf '%s' "$PH" | sed 's/,$//')}"
 if [ -n "$HUBS" ]; then
   while read -r HID HEP; do
     [ -z "$HID" ] && continue
@@ -92,6 +104,14 @@ fi
 if [ -n "$PUBIP" ]; then
   http_post "$SERVER/api/join/hit" "{\"endpoint\":\"$PUBIP:$PORT\",\"ts\":\"$TSIP\",\"lan\":\"$LAN\",\"lanip\":\"$LANIP\",\"ports\":\"$LPORTS\",\"hubRtt\":\"$RTTS\"}" >/dev/null 2>&1 || true
 fi
+  printf '%s' "$PH" > /tmp/awa.ph.json 2>/dev/null || true
+  if [ -s /tmp/awa.ph.json ]; then
+    if [ -n "$CURL" ]; then
+      "$CURL" -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data-binary @/tmp/awa.ph.json "$SERVER/api/join/health" >/dev/null 2>&1 || true
+    elif [ -n "$WGET" ]; then
+      "$WGET" -q -O - --header="Authorization: Bearer $TOKEN" --header="Content-Type: application/json" --post-file=/tmp/awa.ph.json "$SERVER/api/join/health" >/dev/null 2>&1 || true
+    fi
+  fi
 
 CODE="$(http_code_get "$SERVER/api/join/state?format=shell" /tmp/awa.state)"
 case "$CODE" in

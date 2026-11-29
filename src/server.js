@@ -7,7 +7,7 @@ import { startConnector, stopConnector, connectorStatus } from "./connector.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cfg, log } from "./config.js";
-import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding } from "./api.js";
+import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding } from "./api.js";
 import { pruneSamples } from "./db.js";
 import { startProxy, probeSites } from "./proxy.js";
 import { seedIfEmpty, pruneEvents, addEvent, demoHeartbeat, clearDemo } from "./db.js";
@@ -347,7 +347,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 已登录会话的写操作必须同源（挡 CSRF）
-  if (p.startsWith("/api/") && req.method !== "GET" && p !== "/api/login" && p !== "/api/join" && p !== "/api/join/hit" && p !== "/api/join/rekey" && p !== "/api/join/scan-result" && p !== "/api/join/task-result") {
+  if (p.startsWith("/api/") && req.method !== "GET" && p !== "/api/login" && p !== "/api/join" && p !== "/api/join/hit" && p !== "/api/join/rekey" && p !== "/api/join/scan-result" && p !== "/api/join/task-result" && p !== "/api/join/health") {
     if (!sameOriginOk(req)) {
       addEvent("auth", `拒绝跨站写请求（${ip} → ${p}）`);
       return json(res, 403, { error: "跨站请求被拒绝" });
@@ -394,6 +394,12 @@ const server = http.createServer(async (req, res) => {
       if (!found) return json(res, 404, { error: "镜像里没有 frp 二进制" });
       res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": fsx.statSync(found).size });
       return fsx.createReadStream(found).pipe(res);
+    }
+
+    if (p === "/api/join/health" && req.method === "POST") {
+      const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+      const raw = await readBody(req);
+      return json(res, 200, await reportPeerHealth(token, raw || {}));
     }
 
     if (p === "/api/join/task" && req.method === "GET") {
@@ -521,14 +527,27 @@ const server = http.createServer(async (req, res) => {
       if (url.searchParams.get("format") !== "shell") return json(res, 200, data);
 
       const roles = data.self.roles || ["node"];
+      // 关键：这里必须是**可执行的 shell 脚本**，节点侧是 `sh /tmp/awa.state`。
+      // 之前返回的是 PEER/SELF 数据行，sh 直接报 not found，对端表从来没同步过 ——
+      // 这就是"新加的设备老节点 ping 不通"的根因。
+      const q = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
       const lines = [
-        `SELF ${data.self.address} ${roles.join(",")}`,
-        `FLAG forward ${roles.includes("gateway") ? "1" : "0"}`,
-        `FLAG relay ${roles.includes("relay") ? "1" : "0"}`,
+        "#!/bin/sh",
+        `IFACE="\${IFACE:-awa0}"`,
+        `SELF_IP=${q(data.self.address)}`,
+        `FWD=${roles.includes("gateway") ? 1 : 0}`,
+        `command -v wg >/dev/null 2>&1 || exit 0`,
+        `[ "$FWD" = 1 ] && { sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true; }`,
       ];
       for (const x of data.peers) {
-        lines.push(`PEER ${x.publicKey} ${x.allowed} ${x.endpoint || "-"} ${x.name}`);
+        const ep = x.endpoint && x.endpoint !== "-" ? `endpoint ${q(x.endpoint)} ` : "";
+        lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} allowed-ips ${q(x.allowed)} ${ep}persistent-keepalive 25 2>/dev/null || true`);
       }
+      // 清理控制台已经不认的 peer（吊销/删除的设备）
+      lines.push(`KEEP="${data.peers.map(x => x.publicKey).join(" ")}"`);
+      lines.push(`for p in $(wg show "$IFACE" peers 2>/dev/null); do`);
+      lines.push(`  case " $KEEP " in *" $p "*) ;; *) wg set "$IFACE" peer "$p" remove 2>/dev/null || true ;; esac`);
+      lines.push(`done`);
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
       return res.end(lines.join("\n") + "\n");
     }
@@ -547,7 +566,7 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/join/hit" && req.method === "POST") {
       const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
       const body = await readBody(req);
-      return json(res, 200, await updateNodeEndpoint(token, body?.endpoint, body?.port, body?.ts, body?.lan, body?.lanip, body?.ports, body?.hubRtt));
+      return json(res, 200, await updateNodeEndpoint(token, body?.endpoint, body?.port, body?.ts, body?.lan, body?.lanip, body?.ports, body?.hubRtt, body?.peerHealth));
     }
 
     const dp = p.match(/^\/dp\/((?:dp_|nt_)[a-z0-9]{8,})$/i);
@@ -869,6 +888,19 @@ function peersInner() {
     "# 测到各入口的 RTT（控制台 + 各中继借出的入口），用于择优",
     "HUBS=\"$(http_get \"$SERVER/api/join/hubs?format=shell\" 2>/dev/null || true)\"",
     "RTTS=\"\"",
+
+    "# 每个对端的握手健康：180 秒内有握手就算通；用于「逐对决定直连还是走控制台」",
+    "PH=\"\"",
+    "for P in $(wg show \"$IFACE\" peers 2>/dev/null); do",
+    "  HS=\"$(wg show \"$IFACE\" latest-handshakes 2>/dev/null | awk -v k=\"$P\" '$1==k {print $2}')\"",
+    "  NOWS=\"$(date +%s)\"",
+    "  if [ -n \"$HS\" ] && [ \"$HS\" -gt 0 ] && [ $((NOWS - HS)) -lt 180 ]; then",
+    "    PH=\"$PH\\\"$P\\\":1,\"",
+    "  else",
+    "    PH=\"$PH\\\"$P\\\":0,\"",
+    "  fi",
+    "done",
+    "PH=\"{$(printf '%s' \"$PH\" | sed 's/,$//')}\"",
     "if [ -n \"$HUBS\" ]; then",
     "  while read -r HID HEP; do",
     "    [ -z \"$HID\" ] && continue",
@@ -885,6 +917,14 @@ function peersInner() {
     "if [ -n \"$PUBIP\" ]; then",
     "  http_post \"$SERVER/api/join/hit\" \"{\\\"endpoint\\\":\\\"$PUBIP:$PORT\\\",\\\"ts\\\":\\\"$TSIP\\\",\\\"lan\\\":\\\"$LAN\\\",\\\"lanip\\\":\\\"$LANIP\\\",\\\"ports\\\":\\\"$LPORTS\\\",\\\"hubRtt\\\":\\\"$RTTS\\\"}\" >/dev/null 2>&1 || true",
     "fi",
+    "  printf '%s' \"$PH\" > /tmp/awa.ph.json 2>/dev/null || true",
+    "  if [ -s /tmp/awa.ph.json ]; then",
+    "    if [ -n \"$CURL\" ]; then",
+    "      \"$CURL\" -fsS -X POST -H \"Authorization: Bearer $TOKEN\" -H 'Content-Type: application/json' --data-binary @/tmp/awa.ph.json \"$SERVER/api/join/health\" >/dev/null 2>&1 || true",
+    "    elif [ -n \"$WGET\" ]; then",
+    "      \"$WGET\" -q -O - --header=\"Authorization: Bearer $TOKEN\" --header=\"Content-Type: application/json\" --post-file=/tmp/awa.ph.json \"$SERVER/api/join/health\" >/dev/null 2>&1 || true",
+    "    fi",
+    "  fi",
     "",
     "CODE=\"$(http_code_get \"$SERVER/api/join/state?format=shell\" /tmp/awa.state)\"",
     "case \"$CODE\" in",

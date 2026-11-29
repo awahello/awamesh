@@ -112,6 +112,8 @@ try { db.exec("ALTER TABLE relays ADD COLUMN frp_token TEXT"); } catch {}
 try { db.exec("ALTER TABLE devices ADD COLUMN hub_rtt TEXT"); } catch {}
 try { db.exec("ALTER TABLE devices ADD COLUMN hub_endpoint TEXT"); } catch {}
 try { db.exec("ALTER TABLE devices ADD COLUMN hub_at INTEGER"); } catch {}
+// 每个对端的握手健康（节点自报），用于逐对决定「直连还是走控制台」
+try { db.exec("ALTER TABLE devices ADD COLUMN peer_health TEXT"); } catch {}
 // 经 Tailscale 回连（设备没有公网/不能开端口时用）
 try { db.exec("ALTER TABLE devices ADD COLUMN via_ts INTEGER DEFAULT 0"); } catch {}
 // 每台设备是否参与 P2P 直连（0 = 只走控制台转发，用于打洞总是失败的网络）
