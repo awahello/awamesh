@@ -108,6 +108,8 @@ try { db.exec("ALTER TABLE devices ADD COLUMN lan_ip TEXT"); } catch {}
 try { db.exec("ALTER TABLE devices ADD COLUMN listen_ports TEXT"); } catch {}
 try { db.exec("ALTER TABLE relays ADD COLUMN borrow_port INTEGER"); } catch {}
 try { db.exec("ALTER TABLE relays ADD COLUMN frp_token TEXT"); } catch {}
+// 老库补列：node_tasks.kind（0.31.0 加的，之前建过表就没有）
+try { db.exec("ALTER TABLE node_tasks ADD COLUMN kind TEXT DEFAULT 'install_frps'"); } catch {}
 // 节点测到的「到各入口的 RTT」与当前选中的入口
 try { db.exec("ALTER TABLE devices ADD COLUMN hub_rtt TEXT"); } catch {}
 try { db.exec("ALTER TABLE devices ADD COLUMN hub_endpoint TEXT"); } catch {}

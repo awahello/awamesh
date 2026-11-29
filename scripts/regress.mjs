@@ -109,6 +109,10 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 16：老库必须有补列迁移（0.31.6，一键接入报 no column named kind）----
+  const dbsrc = fs.readFileSync("src/db.js", "utf8");
+  ok("node_tasks.kind 有 ALTER 迁移", /ALTER TABLE node_tasks ADD COLUMN kind/.test(dbsrc));
+
   // ---- 回归 12：重复部署不产生重复 peer/设备（0.31.3）----
   for (let i = 0; i < 2; i++) await req(`/api/devices/${id1}/deploy`, { method: "POST", body: "{}" });
   const devs = await req("/api/devices");
