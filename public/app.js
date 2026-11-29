@@ -485,6 +485,7 @@ function openMore(dev) {
         <button class="btn" data-op="hist">连接记录（3 天）</button>
         <button class="btn" data-op="retry">重试直连</button>
         <button class="btn" data-op="diag">连接诊断</button>
+        <button class="btn" data-op="resetEp">重置出口地址</button>
         ${dev.lan_cidr ? `<button class="btn" data-op="gw">${String(dev.roles || "").includes("gateway") ? "撤销内网发布（" + esc(dev.lan_cidr) + "）" : "发布内网网段（" + esc(dev.lan_cidr) + "）"}</button>` : ""}
         <button class="btn" data-op="edit">编辑配置（名字/标签/网段/P2P/TS）</button>
         <button class="btn" data-op="roles">角色与网段</button>
@@ -519,6 +520,12 @@ function openMore(dev) {
           await api(`/api/devices/${encodeURIComponent(dev.id)}/gateway`, { method: "POST", body: JSON.stringify({ enable: on }) });
           close(); toast(on ? "已发布：" + dev.lan_cidr : "已撤销内网发布"); renderView();
         } catch (e) { toast(e.message, true); }
+        return;
+      }
+      if (op === "resetEp") {
+        if (!confirm("清掉这台在控制台上的出口地址？\n\n适用于「一直显示 0 接收」的情况：清掉后等它下次上报自己带回来。")) return;
+        try { await api(`/api/devices/${encodeURIComponent(dev.id)}/reset-endpoint`, { method: "POST", body: "{}" }); close(); toast("已重置，等 60 秒"); renderView(); }
+        catch (e) { toast(e.message, true); }
         return;
       }
       if (op === "diag") {

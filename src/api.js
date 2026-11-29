@@ -2013,6 +2013,25 @@ export async function api(req, res, url, body) {
     return { ok: true, hubId: hubId || null };
   }
 
+
+  // 清掉错误的出口地址：控制台一直在往一个旧地址发包，导致 0 接收
+  if (seg[0] === "devices" && seg[2] === "reset-endpoint" && method === "POST") {
+    const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(seg[1]);
+    if (!dev) throw new Error("设备不存在");
+    const peer = db.prepare("SELECT * FROM wg_peers WHERE device_id = ?").get(dev.id);
+    if (!peer) throw new Error("这台没有对端记录");
+
+    // 内核里先摘掉再按「不带 endpoint」重加：之后只能靠对方主动发包让 WG 自己学到地址
+    if (isManaged()) {
+      try { await wg.removePeer(peer.public_key); } catch { /* ignore */ }
+      try { await wg.addPeer(peer.public_key, peer.address, splitRoutes(dev.routes)); } catch { /* ignore */ }
+      try { await wg.setAllowedIps(peer.public_key, allowedFor(dev)); } catch { /* ignore */ }
+    }
+    db.prepare("UPDATE devices SET endpoint = NULL, reported_endpoint = NULL WHERE id = ?").run(dev.id);
+    addEvent("device", `${dev.name} 的出口地址已重置（等它自己上报）`, dev.id);
+    return { ok: true, name: dev.name };
+  }
+
   // 一键把「本机上报的内网网段」发布成网关（不想建站点也想让 LAN 访问 mesh 时用）
   if (seg[0] === "devices" && seg[2] === "gateway" && method === "POST") {
     const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(seg[1]);
