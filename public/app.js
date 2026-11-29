@@ -1463,6 +1463,20 @@ async function viewSites(main) {
       ${d.running ? "" : `<div class="dim" style="font-size:11.5px;margin-bottom:10px;color:var(--warn)">聚合入口没起来：检查容器是否映射了 ${d.port || 8080} 端口（compose 里加 "8080:8080"）</div>`}
       <datalist id="stHostList">${hostPool.map(h => `<option value="${esc(h)}"></option>`).join("")}</datalist>
       <div class="dim" style="font-size:10.5px;margin:2px 0 0">列表只是建议（CF 托管域名 + 已有入口），<b>可以直接输入任意域名</b></div>
+      <div style="display:grid;grid-template-columns:1.2fr 0.8fr 0.8fr;gap:12px">
+        <div><label class="dim" style="font-size:11px">对外方式</label>
+          <select id="stExpose" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0;color:var(--text)">
+            <option value="direct">直连（DNS 指本机 + 映射端口）</option>
+            <option value="tunnel">Cloudflare 隧道（不开端口）</option>
+          </select></div>
+        <div><label class="dim" style="font-size:11px">对外端口（直连时）</label>
+          <select id="stPort" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0;color:var(--text)">
+            <option value="80">80（推荐）</option>
+            <option value="8080">8080</option>
+            <option value="8000">8000</option>
+            <option value="443">443</option>
+          </select></div>
+      </div>
       <div style="display:grid;grid-template-columns:1.2fr 0.8fr;gap:12px">
         <div><label class="dim" style="font-size:11px">对外域名（DNS 指到本机）</label>
           <input id="stHost" list="stHostList" placeholder="直接输入新域名，例如 nas.akkdiy.cn" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0"></div>
@@ -1736,11 +1750,15 @@ async function viewSites(main) {
           return v;
         }).filter(Boolean).join("\n"),
         mode: main.querySelector("#stMode").value,
+        expose: main.querySelector("#stExpose").value,
+        exposePort: Number(main.querySelector("#stPort").value) || 80,
       })});
       const dn = (r0 && r0.dns) || {};
-      toast(dn.ok
-        ? `已创建，DNS 已指向 ${dn.target}${dn.created ? "" : "（已存在）"}`
-        : `已创建；DNS 未自动配置：${dn.reason || "未配置 Cloudflare"}`);
+      if (r0 && r0.expose === "tunnel") {
+        toast(r0.tunnel && r0.tunnel.ok ? `已创建，走 CF 隧道：${r0.tunnel.access}` : `已创建；隧道未建好：${(r0.tunnel && r0.tunnel.reason) || "检查 Cloudflare 配置"}`);
+      } else {
+        toast(dn.ok ? `已创建，访问 ${dn.access}（compose 加一行：${dn.compose}）` : `已创建；DNS 未自动配置：${dn.reason || "未配置 Cloudflare"}`);
+      }
       render();
     } catch (e) { main.querySelector("#stOut").textContent = e.message; }
   };

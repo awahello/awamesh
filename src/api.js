@@ -2043,15 +2043,48 @@ export async function api(req, res, url, body) {
     addEvent("site", `新增聚合入口 ${hostname} → ${norm.length} 个源站`);
     const auto = await syncAutoGateways().catch(() => null);
 
-    // 顺手把 DNS 指过来（配置了 Cloudflare 才生效）
+    // 对外方式：direct = DNS A 指向本机 80（需要映射 80:8080）
+    //          tunnel = 走 Cloudflare 隧道，源站固定 http://127.0.0.1:8080（不用开端口）
+    const expose = String(body?.expose || "direct") === "tunnel" ? "tunnel" : "direct";
+    const exposePort = Number(body?.exposePort) > 0 ? Number(body.exposePort) : 80;
     let dns = { ok: false, reason: "未尝试" };
-    try {
-      const ip = String(effectiveEndpoint("") || "").split(":")[0] || cfg.publicHost || "";
-      dns = await ensureDnsFor(hostname, ip, false);
-      if (dns.ok) addEvent("site", `${hostname} DNS 已指向 ${dns.target}（${dns.zone}）`);
-    } catch (e) { dns = { ok: false, reason: e.message }; }
+    let tunnel = null;
 
-    return { ok: true, id, auto, dns };
+    if (expose === "tunnel") {
+      try {
+        const account = cfAccount();
+        if (!account) throw new Error("先填 Cloudflare Account ID（设置 → Cloudflare）");
+        const tunnelName = String(body?.tunnelName || setting("cf_tunnel_name") || "awamesh").trim();
+        const tun = await pickTunnel(account, tunnelName, setting("cf_tunnel_id") || "");
+        await publishIngress(account, tun.id, hostname, ["http://127.0.0.1:8080"]);
+        const zone = await zoneFor(hostname);
+        if (!zone) throw new Error(`找不到 ${hostname} 的 zone（Token 需要 Zone→DNS→Write）`);
+        await pointDns(zone, hostname, tun.id);
+        const token = await tunnelToken(account, tun.id);
+        db.prepare(`INSERT INTO tunnels(id,name,hostname,backend,health,latency_ms,last_check,migratable)
+          VALUES(?,?,?,?,?,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET backend=excluded.backend, name=excluded.name, last_check=excluded.last_check`)
+          .run(`cf_${tun.id}_${hostname}`, `CF · ${hostname}`, hostname, "http://127.0.0.1:8080", "unknown", null, now(), 0);
+        try { startConnector(token); } catch { /* 已有连接器在跑 */ }
+        tunnel = { ok: true, tunnelId: tun.id, backend: "http://127.0.0.1:8080", access: `https://${hostname}` };
+        dns = { ok: true, target: `${tun.id}.cfargotunnel.com`, zone: zone.name, viaTunnel: true };
+        addEvent("site", `${hostname} 走 Cloudflare 隧道（源站 127.0.0.1:8080）`);
+      } catch (e) {
+        tunnel = { ok: false, reason: e.message };
+        dns = { ok: false, reason: e.message };
+      }
+    } else {
+      try {
+        const ip = String(effectiveEndpoint("") || "").split(":")[0] || cfg.publicHost || "";
+        dns = await ensureDnsFor(hostname, ip, false);
+        dns.exposePort = exposePort;
+        dns.compose = `      - "${exposePort}:8080"   # ${hostname}`;
+        dns.access = exposePort === 80 ? `http://${hostname}` : `http://${hostname}:${exposePort}`;
+        if (dns.ok) addEvent("site", `${hostname} DNS 已指向 ${dns.target}，对外端口 ${exposePort}`);
+      } catch (e) { dns = { ok: false, reason: e.message }; }
+    }
+
+    return { ok: true, id, auto, dns, tunnel, expose };
   }
 
 
