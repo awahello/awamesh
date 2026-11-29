@@ -200,7 +200,7 @@ export async function peersForNode(nodeToken, hostHeader) {
     .filter(r => {
       if (r.id === self.id) return false;
       if (hubDev) return r.id === hubDev.id;                    // 普通节点：只连自己的 hub
-      if (String(self.roles || "").includes("hub")) return true; // hub：连所有节点
+      if (String(self.roles || "").includes("hub")) return true; // hub：连所有节点 + 其它 hub
       return p2pGlobal && r.p2p !== 0 ? true : !!rowMeshIp(r);
     })
     .map(r => {
@@ -277,6 +277,22 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
         const rtt = Number(map[d.id] || 0);
         if (rtt > 0 && rtt < 150 && (!bestHub || rtt < bestHub.rtt)) bestHub = { id: d.id, rtt };
       }
+      // hub 故障切换：当前 hub 连续两轮没握手 → 退回控制台
+      if (self.hub_id && map && Object.keys(map).length) {
+        const hubPeer = db.prepare("SELECT p.public_key FROM wg_peers p WHERE p.device_id = ?").get(self.hub_id);
+        const key = hubPeer && hubPeer.public_key;
+        if (key && map[key] === 0) {
+          const miss = Number(self.hub_miss || 0) + 1;
+          db.prepare("UPDATE devices SET hub_miss = ? WHERE id = ?").run(miss, self.id);
+          if (miss >= 2) {
+            db.prepare("UPDATE devices SET hub_id = NULL, hub_miss = 0 WHERE id = ?").run(self.id);
+            addEvent("device", `${self.name} 的 hub 连续 2 轮无握手，已回落控制台`, self.id);
+          }
+        } else if (key) {
+          db.prepare("UPDATE devices SET hub_miss = 0 WHERE id = ?").run(self.id);
+        }
+      }
+
       const consoleRtt = Number(map.console || 0) || 9999;
       if (bestHub && bestHub.rtt < consoleRtt * 0.7 && self.hub_id !== bestHub.id) {
         db.prepare("UPDATE devices SET hub_id = ? WHERE id = ?").run(bestHub.id, self.id);
@@ -541,13 +557,16 @@ export function nodeScanStatus(id) {
 
 /* ---------- 节点任务：一键把命令下发到设备执行 ---------- */
 
-export function enqueueTask(deviceId, title, script) {
+const TASK_KINDS = new Set(["install_frps", "onboard_relay", "rekey_frpc"]);
+
+export function enqueueTask(deviceId, title, script, kind = "install_frps") {
+  if (!TASK_KINDS.has(kind)) throw new Error("不允许的任务类型：" + kind);
   const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(deviceId);
   if (!dev) throw new Error("设备不存在");
   const id = "task_" + crypto.randomBytes(5).toString("hex");
   const body = `# awamesh-task: ${id}\n${script}`;
-  db.prepare("INSERT INTO node_tasks(id, device_id, title, script, status, created_at) VALUES(?,?,?,?,?,?)")
-    .run(id, dev.id, String(title || "").slice(0, 80), body, "pending", now());
+  db.prepare("INSERT INTO node_tasks(id, device_id, title, script, kind, status, created_at) VALUES(?,?,?,?,?,?,?)")
+    .run(id, dev.id, String(title || "").slice(0, 80), body, kind, "pending", now());
   addEvent("device", `已向 ${dev.name} 下发任务：${title}`, dev.id);
   return { id, device: dev.name, title };
 }
@@ -558,6 +577,10 @@ export function takeTask(nodeToken) {
   if (!dev) throw Object.assign(new Error("凭据无效"), { status: 401 });
   const t = db.prepare("SELECT * FROM node_tasks WHERE device_id = ? AND status = 'pending' ORDER BY created_at LIMIT 1").get(dev.id);
   if (!t) return { script: "" };
+  if (!TASK_KINDS.has(String(t.kind || ""))) {
+    db.prepare("UPDATE node_tasks SET status = 'rejected', output = '任务类型不在白名单' WHERE id = ?").run(t.id);
+    return { script: "" };
+  }
   db.prepare("UPDATE node_tasks SET status = 'running' WHERE id = ?").run(t.id);
   return { id: t.id, title: t.title, script: t.script };
 }

@@ -67,7 +67,7 @@ try {
   r = await call(`/api/devices/${id}/deploy`, { method: "POST", body: "{}" });
   const token = r.body.token;
   r = await call(`/api/join/state?format=shell`, { headers: { Authorization: `Bearer ${token}`, "Content-Type": "text/plain" } });
-  check("节点能拉到自身角色与 forward 开关", /SELF 10\.88\.0\.\d+ node,gateway/.test(r.text) && /FLAG forward 1/.test(r.text), r.text.slice(0, 160));
+  check("节点能拉到自身角色与 forward 开关", /SELF_IP='10\.88\.0\.\d+'/.test(r.text) && /FWD=1/.test(r.text) && /wg set/.test(r.text), r.text.slice(0, 240));
 
   r = await call(`/api/devices/${id}/publish`, { method: "POST", body: JSON.stringify({ hostname: "nas.example.com", port: 8080 }) });
   check("发布到 CF 隧道：后端指向 mesh 地址", r.status === 200 && /service: http:\/\/10\.88\.0\.\d+:8080/.test(r.body.ingress), r.text.slice(0, 160));

@@ -116,6 +116,7 @@ try { db.exec("ALTER TABLE devices ADD COLUMN hub_at INTEGER"); } catch {}
 try { db.exec("ALTER TABLE devices ADD COLUMN peer_health TEXT"); } catch {}
 // 多 hub：这台设备接入哪个 hub（空 = 控制台）
 try { db.exec("ALTER TABLE devices ADD COLUMN hub_id TEXT"); } catch {}
+try { db.exec("ALTER TABLE devices ADD COLUMN hub_miss INTEGER DEFAULT 0"); } catch {}
 // 经 Tailscale 回连（设备没有公网/不能开端口时用）
 try { db.exec("ALTER TABLE devices ADD COLUMN via_ts INTEGER DEFAULT 0"); } catch {}
 // 每台设备是否参与 P2P 直连（0 = 只走控制台转发，用于打洞总是失败的网络）
@@ -306,6 +307,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS node_tasks (
   device_id TEXT NOT NULL,
   title TEXT,
   script TEXT NOT NULL,
+  kind TEXT DEFAULT 'install_frps',
   status TEXT DEFAULT 'pending',
   output TEXT,
   created_at INTEGER,
