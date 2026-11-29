@@ -326,6 +326,12 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
     db.prepare("UPDATE devices SET ts_ip = ?, ts_at = ? WHERE id = ?").run(v || null, v ? now() : null, self.id);
   }
 
+  // 自愈：对端在控制台被误删/清空时，节点只要还能上报，就自动把它加回来
+  const alive = db.prepare("SELECT * FROM wg_peers WHERE device_id = ?").get(self.id);
+  if (alive?.public_key && isManaged()) {
+    try { await wg.addPeer(alive.public_key, alive.address, splitRoutes(self.routes)); } catch { /* ignore */ }
+  }
+
   // 只要节点能打进来，就说明它活着 —— 先把心跳记上，再处理地址。
   // （之前 endpoint 为空时直接 return，导致"没公网 IP 的节点永远显示离线"）
   db.prepare("UPDATE devices SET last_hit = ?, last_seen = ? WHERE id = ?").run(now(), now(), self.id);
