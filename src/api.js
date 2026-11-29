@@ -406,6 +406,26 @@ export async function scanSubnet(cidr, ports, focusIp) {
   // 用户的服务基本都在这一段里；需要扫别的段时前端会传 focus 指定。
   let target3 = base3;
   let note = "";
+  if (bits >= 31) {
+    // 主机路由：只测这一台
+    const only = String(cidr).split("/")[0];
+    const plist = [...new Set((ports && ports.length ? ports : [22, 80, 443, 3000, 5000, 8000, 8080, 8443, 9000, 9090, 5244]).map(Number).filter(Boolean))];
+    const hits = [];
+    for (const pt of plist) {
+      const ok = await new Promise((resolve) => {
+        const sock = new net.Socket();
+        let done = false;
+        const fin = (v) => { if (done) return; done = true; try { sock.destroy(); } catch { /* ignore */ } resolve(v); };
+        sock.setTimeout(400);
+        sock.once("connect", () => fin(true));
+        sock.once("timeout", () => fin(false));
+        sock.once("error", () => fin(false));
+        sock.connect(pt, only);
+      });
+      if (ok) hits.push({ host: only, port: pt });
+    }
+    return { cidr, scanned: cidr, scannedCount: plist.length, note: `只扫了主机 ${only}`, found: hits };
+  }
   if (bits < 24) {
     const f = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/.exec(String(focusIp || ""));
     if (f && ipInCidr(String(focusIp), cidr)) {
@@ -478,7 +498,11 @@ function cidrFromAddr(v) {
   const m = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(String(v || "").trim());
   if (!m) return "";
   const bits = Number(m[2]);
-  if (bits < 1 || bits > 32) return "";
+  if (bits < 8 || bits > 30) return "";                 // /31 /32 是主机路由，不是网段
+  const first = ipToInt(m[1]) >>> 24;
+  if (first === 100 && (ipToInt(m[1]) >>> 16 & 255) >= 64) return "";   // 100.64/10 CGNAT
+  if (first === 198 && ((ipToInt(m[1]) >>> 16 & 255) === 18 || (ipToInt(m[1]) >>> 16 & 255) === 19)) return ""; // 198.18/15
+  if (first >= 240) return "";                          // 240/4 保留
   const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
   const net = (ipToInt(m[1]) & mask) >>> 0;
   return `${[(net >>> 24) & 255, (net >>> 16) & 255, (net >>> 8) & 255, net & 255].join(".")}/${bits}`;
