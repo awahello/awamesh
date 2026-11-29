@@ -101,9 +101,11 @@ EOF
   RTTS="$(printf '%s' "$RTTS" | sed 's/,$//')"
 fi
 
-if [ -n "$PUBIP" ]; then
-  http_post "$SERVER/api/join/hit" "{\"endpoint\":\"$PUBIP:$PORT\",\"ts\":\"$TSIP\",\"lan\":\"$LAN\",\"lanip\":\"$LANIP\",\"ports\":\"$LPORTS\",\"hubRtt\":\"$RTTS\"}" >/dev/null 2>&1 || true
-fi
+# 没有公网 IP 也照常上报：endpoint 留空，控制台会用握手源地址自动学
+EP=""
+if [ -n "$PUBIP" ]; then EP="$PUBIP:$PORT"; fi
+  http_post "$SERVER/api/join/hit" "{\"endpoint\":\"$EP\",\"ts\":\"$TSIP\",\"lan\":\"$LAN\",\"lanip\":\"$LANIP\",\"ports\":\"$LPORTS\",\"hubRtt\":\"$RTTS\"}" >/dev/null 2>&1 || true
+# (hit end)
   printf '%s' "$PH" > /tmp/awa.ph.json 2>/dev/null || true
   if [ -s /tmp/awa.ph.json ]; then
     if [ -n "$CURL" ]; then
