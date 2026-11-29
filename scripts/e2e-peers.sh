@@ -53,10 +53,10 @@ http_code_get() {   # 返回 http 状态码，内容写到 $2
 # 公网地址：优先 ipify，其次 ifconfig.me，都是可选项
 PUBIP=""
 if [ -n "$CURL" ]; then
-  PUBIP="$("$CURL" -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)"
+  PUBIP="$("$CURL" -4 -fsS --max-time 5 https://api.ipify.org 2>/dev/null || "$CURL" -4 -fsS --max-time 5 https://ifconfig.me 2>/dev/null || true)"
   [ -n "$PUBIP" ] || PUBIP="$("$CURL" -fsS --max-time 5 https://ifconfig.me 2>/dev/null || true)"
 elif [ -n "$WGET" ]; then
-  PUBIP="$("$WGET" -q -O - --timeout=5 https://api.ipify.org 2>/dev/null || true)"
+  PUBIP="$("$WGET" -q -O - --timeout=5 -4 https://api.ipify.org 2>/dev/null || true)"
 fi
 
 TSIP="$(tailscale ip -4 2>/dev/null | head -1 || true)"
@@ -117,6 +117,10 @@ CODE="$(http_code_get "$SERVER/api/join/state?format=shell" /tmp/awa.state)"
 case "$CODE" in
   200) ;;
   401|403)
+# 连续 3 次 401 才自毁，避免一次抖动/网关错误把已接入的节点清掉
+    C="$(cat /tmp/awa.401 2>/dev/null || echo 0)"
+    C=$((C + 1)); echo "$C" > /tmp/awa.401
+    if [ "$C" -lt 3 ]; then echo "awamesh: 凭据校验失败（第 $C 次），暂不清理" >&2; exit 0; fi
     echo "awamesh: 凭据已失效（设备被删除或吊销），正在清理本机配置" >&2
     command -v wg-quick >/dev/null 2>&1 && wg-quick down "$IFACE" >/dev/null 2>&1 || true
     "$IPBIN" link del "$IFACE" >/dev/null 2>&1 || true

@@ -293,7 +293,7 @@ fi
 
 say "4/5 上报公网地址（决定能否和其他节点直连）"
 WGPORT="$(wg show "$IFACE" listen-port 2>/dev/null || echo 51820)"
-PUBIP="$(curl -fsS --max-time 6 https://api.ipify.org 2>/dev/null || curl -fsS --max-time 6 https://ifconfig.me 2>/dev/null || true)"
+PUBIP="$(curl -4 -fsS --max-time 6 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 6 https://ifconfig.me 2>/dev/null || curl -fsS --max-time 6 -4 https://ipv4.icanhazip.com 2>/dev/null || true)"
 V6="$(ip -6 addr show scope global 2>/dev/null | sed -n 's/.*inet6 \([^/]*\)\/.*/\1/p' | grep -vi '^fe80' | head -1)"
 
 # 公网 IPv4 优先（别的节点基本都有 v4）；是运营商 CGNAT（100.64/10）就退回 IPv6

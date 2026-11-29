@@ -121,7 +121,7 @@ WGPORT="$(wg show "$IFACE" listen-port 2>/dev/null || echo 51820)"
 # 本机监听端口（ss 优先，OpenWrt 用 netstat），面板据此直接给出服务候选，不靠扫描猜
 LPORTS="$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | awk 'NR>1 {n=split($4,a,":"); if (a[n] ~ /^[0-9]+$/) print a[n]}' | sort -un | grep -v -x -e 51820 -e "$PORT" | tr '\n' ',' | sed 's/,$//')"
     "",
-PUBIP="$(curl -fsS --max-time 6 https://api.ipify.org 2>/dev/null || curl -fsS --max-time 6 https://ifconfig.me 2>/dev/null || true)"
+PUBIP="$(curl -4 -fsS --max-time 6 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 6 https://ifconfig.me 2>/dev/null || curl -fsS --max-time 6 -4 https://ipv4.icanhazip.com 2>/dev/null || true)"
 V6="$(ip -6 addr show scope global 2>/dev/null | sed -n 's/.*inet6 \\([^/]*\\)\\/.*/\\1/p' | grep -vi '^fe80' | head -1)"
 ENDPOINT=""
 if [ -n "$PUBIP" ] && ! echo "$PUBIP" | grep -qE '^100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.'; then
@@ -865,10 +865,10 @@ function peersInner() {
     "# 公网地址：优先 ipify，其次 ifconfig.me，都是可选项",
     "PUBIP=\"\"",
     "if [ -n \"$CURL\" ]; then",
-    "  PUBIP=\"$(\"$CURL\" -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)\"",
+    "  PUBIP=\"$(\"$CURL\" -4 -fsS --max-time 5 https://api.ipify.org 2>/dev/null || \"$CURL\" -4 -fsS --max-time 5 https://ifconfig.me 2>/dev/null || true)\"",
     "  [ -n \"$PUBIP\" ] || PUBIP=\"$(\"$CURL\" -fsS --max-time 5 https://ifconfig.me 2>/dev/null || true)\"",
     "elif [ -n \"$WGET\" ]; then",
-    "  PUBIP=\"$(\"$WGET\" -q -O - --timeout=5 https://api.ipify.org 2>/dev/null || true)\"",
+    "  PUBIP=\"$(\"$WGET\" -q -O - --timeout=5 -4 https://api.ipify.org 2>/dev/null || true)\"",
     "fi",
     "",
     "TSIP=\"$(tailscale ip -4 2>/dev/null | head -1 || true)\"",
@@ -930,6 +930,10 @@ function peersInner() {
     "case \"$CODE\" in",
     "  200) ;;",
     "  401|403)",
+    "# 连续 3 次 401 才自毁，避免一次抖动/网关错误把已接入的节点清掉",
+    "    C=\"$(cat /tmp/awa.401 2>/dev/null || echo 0)\"",
+    "    C=$((C + 1)); echo \"$C\" > /tmp/awa.401",
+    "    if [ \"$C\" -lt 3 ]; then echo \"awamesh: 凭据校验失败（第 $C 次），暂不清理\" >&2; exit 0; fi",
     "    echo \"awamesh: 凭据已失效（设备被删除或吊销），正在清理本机配置\" >&2",
     "    command -v wg-quick >/dev/null 2>&1 && wg-quick down \"$IFACE\" >/dev/null 2>&1 || true",
     "    \"$IPBIN\" link del \"$IFACE\" >/dev/null 2>&1 || true",
