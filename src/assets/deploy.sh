@@ -62,22 +62,52 @@ case "$HTTP" in
     ;;
 esac
 
-# 自助加入的设备：控制台没有私钥，配置里是占位符 —— 从本机已有配置取回
+# 自助加入的设备：控制台没有私钥，配置里是占位符 —— 从本机各处找回来
 if grep -q "__KEEP_PRIVATE_KEY__" "$TMP" 2>/dev/null; then
+  SRVPUB="$(sed -n 's/^PublicKey = //p' "$TMP" | head -1)"
   OLDKEY=""
+
+  # 1) 现有 conf
   [ -f "$CONF" ] && OLDKEY="$(sed -n 's/^PrivateKey = //p' "$CONF" | head -1)"
-  [ -n "$OLDKEY" ] || OLDKEY="$(sed -n 's/^PrivateKey = //p' /etc/wireguard/awa.token 2>/dev/null | head -1)"
-  if [ -z "$OLDKEY" ] && command -v uci >/dev/null 2>&1; then
-    OLDKEY="$(uci -q get network.awa0.private_key 2>/dev/null || true)"
+
+  # 2) /etc/wireguard 下任何一份含这台控制台公钥的配置
+  if [ -z "$OLDKEY" ] && [ -n "$SRVPUB" ]; then
+    for f in /etc/wireguard/*.conf; do
+      [ -f "$f" ] || continue
+      if grep -q "PublicKey = $SRVPUB" "$f" 2>/dev/null; then
+        OLDKEY="$(sed -n 's/^PrivateKey = //p' "$f" | head -1)"
+        [ -n "$OLDKEY" ] && { echo "    私钥来源：$f"; break; }
+      fi
+    done
   fi
+
+  # 3) 活着的接口（不管配置文件在哪）
+  if [ -z "$OLDKEY" ] && [ -n "$SRVPUB" ] && command -v wg >/dev/null 2>&1; then
+    for i in $(wg show interfaces 2>/dev/null); do
+      if wg show "$i" | grep -q "$SRVPUB" 2>/dev/null; then
+        OLDKEY="$(wg showconf "$i" 2>/dev/null | sed -n 's/^PrivateKey = //p' | head -1)"
+        [ -n "$OLDKEY" ] && { echo "    私钥来源：接口 $i"; break; }
+      fi
+    done
+  fi
+
+  # 4) OpenWrt UCI
+  if [ -z "$OLDKEY" ] && command -v uci >/dev/null 2>&1; then
+    for sec in $(uci show network 2>/dev/null | sed -n "s/^network\.\([^.=]*\)=interface$/\1/p"); do
+      v="$(uci -q get "network.$sec.private_key" 2>/dev/null || true)"
+      [ -n "$v" ] && { OLDKEY="$v"; echo "    私钥来源：uci network.$sec"; break; }
+    done
+  fi
+
   if [ -z "$OLDKEY" ]; then
     rm -f "$TMP"
-    die "这台没有可复用的私钥（本机找不到 awa0.conf）。请用面板「加入链接」重新加入，而不是 /dp/ 重装"
+    echo "    已检查：$CONF、/etc/wireguard/*.conf、活着的 wg 接口、UCI —— 都没有这台设备原来的私钥" >&2
+    die "这台机器上找不到原私钥。要么它从没加入过（用面板「加入链接」），要么私钥被删了（只能重新加入）"
   fi
   sed -i "s#__KEEP_PRIVATE_KEY__#$OLDKEY#" "$TMP" 2>/dev/null || {
     sed "s#__KEEP_PRIVATE_KEY__#$OLDKEY#" "$TMP" > "$TMP.2" && mv "$TMP.2" "$TMP"
   }
-  echo "    已复用本机私钥（自助加入的设备不会重装密钥）"
+  echo "    已复用本机私钥（不换密钥、不会断线）"
 fi
 mv -f "$TMP" "$CONF"
 
