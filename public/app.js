@@ -283,6 +283,7 @@ async function viewDevices(main) {
       <div class="muted" style="margin-top:6px;font-size:11.5px">改完去「设置」点「检测连通性」，看到「已接管 awa0」再回这一页。</div>
     </div>` : chk && chk.managed && neverSeen > 0 ? `<div class="card" style="margin-bottom:12px;border-color:var(--warn)">
       <b>接口已托管，但 ${neverSeen} 台设备一次握手都没成功</b>
+      <div style="margin-top:8px"><button class="btn sm" id="resetHub">全部回到「经控制台」</button></div>
       <div class="muted" style="margin-top:6px;font-size:11.5px">
         控制台这边在 udp ${esc(String(chk.listenPort || "?"))} 上监听，所以问题在「包到不了」：<br>
         ① 云控制台安全列表放行 UDP ${esc(String(chk.listenPort || 51820))}<br>
@@ -658,6 +659,12 @@ async function viewRelays(main) {
     } catch (e) { toast(e.message, true); }
   };
   main.querySelector('[data-act="add"]').onclick = openAddRelay;
+  const rh = main.querySelector("#resetHub");
+  if (rh) rh.onclick = async () => {
+    try { const r = await api("/api/mesh/reset-hub", { method: "POST", body: "{}" }); toast(`已重置 ${r.cleared} 台设备，60 秒内生效`); renderView(); }
+    catch (e) { toast(e.message, true); }
+  };
+
   main.querySelectorAll("[data-relay]").forEach(b => {
     b.onclick = async () => {
       const r = d.relays.find(x => x.id === b.dataset.relay);

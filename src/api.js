@@ -293,8 +293,9 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
         }
       }
 
+      const autoHub = setting("autoHub") === "1";   // 默认关：自动切 hub 风险高，需手动开启
       const consoleRtt = Number(map.console || 0) || 9999;
-      if (bestHub && bestHub.rtt < consoleRtt * 0.7 && self.hub_id !== bestHub.id) {
+      if (autoHub && bestHub && bestHub.rtt < consoleRtt * 0.7 && self.hub_id !== bestHub.id) {
         db.prepare("UPDATE devices SET hub_id = ? WHERE id = ?").run(bestHub.id, self.id);
         addEvent("device", `${self.name} 自动接入更快的 hub（${bestHub.rtt}ms vs 控制台 ${consoleRtt}ms）`, self.id);
       }
@@ -1009,6 +1010,15 @@ export async function ensureForwarding() {
   return false;
 }
 
+
+
+/** 一键把拓扑退回「全部经控制台」——hub 不可用时的急救开关 */
+export function resetHubBinding() {
+  const n = db.prepare("SELECT count(*) c FROM devices WHERE IFNULL(hub_id,'') != ''").get().c;
+  db.prepare("UPDATE devices SET hub_id = NULL, hub_miss = 0, hub_endpoint = NULL WHERE IFNULL(hub_id,'') != '' OR IFNULL(hub_endpoint,'') IS NOT NULL").run();
+  addEvent("device", `拓扑重置：${n} 台设备回到「经控制台」`);
+  return { ok: true, cleared: n };
+}
 
 /** 当前可用的 WG 入口：控制台自己 + 各中继借出的入口 */
 export function wgEntries(hostHeader) {
@@ -1890,6 +1900,10 @@ export async function api(req, res, url, body) {
 
 
   // ---- 聚合入口：部署端做反代，把多个源站合成一个域名 ----
+  if (url.pathname === "/api/mesh/reset-hub" && method === "POST") {
+    return resetHubBinding();
+  }
+
   if (url.pathname === "/api/subnets" && method === "GET") {
     return { subnets: effectiveSubnets() };
   }
