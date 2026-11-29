@@ -111,6 +111,10 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 21：删除必须联动清理（0.34.1）----
+  ok("删站点会清 Cloudflare DNS", /deleteDnsFor\(row\.hostname\)/.test(fs.readFileSync("src/api.js", "utf8")));
+  ok("删设备只清自己的发布记录", /backend LIKE \?/.test(fs.readFileSync("src/api.js", "utf8")));
+
   // ---- 回归 20：跨节点互通的四条硬约束（0.33.6~0.33.8 定案，别再改回去）----
   const apisrc = fs.readFileSync("src/api.js", "utf8");
   const entry = fs.readFileSync("docker/entrypoint.sh", "utf8");

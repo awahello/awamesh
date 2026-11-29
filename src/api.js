@@ -1,7 +1,7 @@
 import { cfg } from "./config.js";
 import { db, now, setting, listRelays, listTunnels, listEvents, addEvent } from "./db.js";
 import { backend } from "./backends/index.js";
-import { cfApi as cf, cfEnabled, cfToken, setCfToken, cfAccount, setCfAccount, listAccounts, pingAccount, listTunnels as cfListTunnels, toRows, ensureTunnel, pickTunnel, listTunnelsRaw, publishIngress, zoneFor, pointDns, ensureDnsFor, tunnelToken, listZones } from "./cloudflare.js";
+import { cfApi as cf, cfEnabled, cfToken, setCfToken, cfAccount, setCfAccount, listAccounts, pingAccount, listTunnels as cfListTunnels, toRows, ensureTunnel, pickTunnel, listTunnelsRaw, publishIngress, zoneFor, pointDns, ensureDnsFor, deleteDnsFor, tunnelToken, listZones } from "./cloudflare.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { wg, isManaged } from "./wgsrv.js";
@@ -2174,8 +2174,24 @@ export async function api(req, res, url, body) {
     if (!row) throw new Error("不存在");
     db.prepare("DELETE FROM sites WHERE id = ?").run(seg[1]);
     addEvent("site", `删除聚合入口 ${row.hostname}`);
+
+    // 联动清理：DNS 记录、隧道 ingress 一起删，别留垃圾
+    let dns = { ok: false, reason: "未尝试" };
+    let tunnel = null;
+    try {
+      dns = await deleteDnsFor(row.hostname);
+      if (dns.ok && dns.removed) addEvent("site", `已删除 ${row.hostname} 的 ${dns.removed} 条 DNS 记录`);
+    } catch (e) { dns = { ok: false, reason: e.message }; }
+    try {
+      const t = db.prepare("SELECT * FROM tunnels WHERE hostname = ?").get(row.hostname);
+      if (t) {
+        db.prepare("DELETE FROM tunnels WHERE hostname = ?").run(row.hostname);
+        tunnel = { ok: true };
+      }
+    } catch { /* ignore */ }
+
     const auto = await syncAutoGateways().catch(() => null);
-    return { ok: true, auto };
+    return { ok: true, auto, dns, tunnel };
   }
 
   if (url.pathname === "/api/sites/probe" && method === "POST") {
@@ -2428,6 +2444,15 @@ ingress:
   // 彻底删除设备（与吊销不同：连记录和凭据一起清掉）
   if (seg[0] === "devices" && seg[2] === "delete" && method === "POST") {
     const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(seg[1]);
+    // 只清这台设备自己的发布记录（按后端地址匹配它的 mesh IP / 内网 IP），别误删别人的
+    try {
+      const mine = db.prepare("SELECT hostname FROM tunnels WHERE backend LIKE ?").all(`%${dev.mesh_ip}%`);
+      for (const t of mine) {
+        if (!t.hostname) continue;
+        try { await deleteDnsFor(t.hostname); } catch { /* ignore */ }
+        db.prepare("DELETE FROM tunnels WHERE hostname = ?").run(t.hostname);
+      }
+    } catch { /* ignore */ }
     if (!dev) throw new Error("设备不存在");
     const peer = db.prepare("SELECT * FROM wg_peers WHERE device_id = ?").get(seg[1]);
     if (peer?.public_key && isManaged()) {

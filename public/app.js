@@ -1780,7 +1780,12 @@ async function viewSites(main) {
   main.querySelectorAll("[data-del]").forEach(b => {
     b.onclick = async () => {
       if (!confirm("删除这个聚合入口？")) return;
-      try { await api(`/api/sites/${encodeURIComponent(b.dataset.del)}/delete`, { method: "POST", body: "{}" }); toast("已删除"); render(); }
+      try {
+        const r = await api(`/api/sites/${encodeURIComponent(b.dataset.del)}/delete`, { method: "POST", body: "{}" });
+        const d = r.dns || {};
+        toast(d.ok ? (d.removed ? `已删除，并清理了 ${d.removed} 条 DNS 记录` : "已删除（没有残留 DNS 记录）") : `已删除；DNS 未清理：${d.reason || "未配置 Cloudflare"}`);
+        render();
+      }
       catch (e) { toast(e.message, true); }
     };
   });

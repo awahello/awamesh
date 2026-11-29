@@ -137,6 +137,23 @@ export async function ensureDnsFor(hostname, ip, proxied = false) {
   return { ok: true, created: true, zone: zone.name, target: ip };
 }
 
+/** 删掉某域名在 Cloudflare 上的记录（A / CNAME 都删） */
+export async function deleteDnsFor(hostname) {
+  if (!cfEnabled()) return { ok: false, reason: "没配 Cloudflare" };
+  const zones = await listZones();
+  const zone = zones.find(z => hostname === z.name || hostname.endsWith("." + z.name));
+  if (!zone) return { ok: false, reason: `域名 ${hostname} 不在已托管的 zone 里` };
+  const recs = await cf(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}`);
+  const list = recs.result || [];
+  if (!list.length) return { ok: true, removed: 0 };
+  let n = 0;
+  for (const r of list) {
+    await cf(`/zones/${zone.id}/dns_records/${r.id}`, { method: "DELETE" });
+    n++;
+  }
+  return { ok: true, removed: n, zone: zone.name };
+}
+
 export async function listZones() {
   const zones = await cf("/zones?per_page=50").catch(() => []);
   return (zones || []).map(z => ({ id: z.id, name: z.name, status: z.status }));
