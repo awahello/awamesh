@@ -277,3 +277,15 @@ db.exec(`CREATE TABLE IF NOT EXISTS sites (
   note TEXT,
   created_at INTEGER
 )`);
+
+// 由节点执行的扫描任务（控制台到不了的内网，让那台设备自己扫）
+db.exec(`CREATE TABLE IF NOT EXISTS scan_jobs (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL,
+  target TEXT NOT NULL,
+  ports TEXT NOT NULL,
+  status TEXT DEFAULT 'pending',
+  result TEXT,
+  created_at INTEGER,
+  done_at INTEGER
+)`);

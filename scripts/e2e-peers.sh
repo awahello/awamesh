@@ -103,6 +103,12 @@ case "$CODE" in
 esac
 
 sh /tmp/awa.state >/dev/null 2>&1 || true
+
+# 顺手领一个「代扫」任务：控制台到不了的内网，让本机自己扫（如 /24 或全端口）
+SCANSH="$(http_get "$SERVER/api/join/scan" 2>/dev/null || true)"
+case "$SCANSH" in
+  *'#!/bin/sh'*) printf '%s' "$SCANSH" > /tmp/awa-scan.sh; sh /tmp/awa-scan.sh >/dev/null 2>&1 || true ;;
+esac
 PEERS
 
 # 占位符替换（用这里已知的 SERVER）

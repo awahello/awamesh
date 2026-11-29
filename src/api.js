@@ -438,6 +438,53 @@ export function scanJobStatus(id) {
 }
 
 
+
+/* ---------- 节点代扫：控制台到不了的内网，让那台设备自己扫 ---------- */
+
+export function createNodeScan(deviceId, target, ports) {
+  const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(deviceId);
+  if (!dev) throw new Error("设备不存在");
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(String(target || ""))) throw new Error("目标 IP 不对");
+  const plist = [...new Set(String(ports || "").split(/[,\s]+/).map(Number).filter(n => n > 0 && n < 65536))];
+  if (!plist.length) throw new Error("要有端口列表");
+  const id = "scan_" + crypto.randomBytes(5).toString("hex");
+  db.prepare("INSERT INTO scan_jobs(id, device_id, target, ports, status, created_at) VALUES(?,?,?,?,?,?)")
+    .run(id, dev.id, target, plist.join(","), "pending", now());
+  return { id, device: dev.name, target, ports: plist.length };
+}
+
+export function nodeScanScript(nodeToken) {
+  const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
+  const dev = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
+  if (!dev) throw Object.assign(new Error("凭据无效"), { status: 401 });
+  const job = db.prepare("SELECT * FROM scan_jobs WHERE device_id = ? AND status = 'pending' ORDER BY created_at LIMIT 1").get(dev.id);
+  if (!job) return { script: "" };
+  db.prepare("UPDATE scan_jobs SET status = 'running' WHERE id = ?").run(job.id);
+  const server = "";   // 由调用方拼
+  return { jobId: job.id, target: job.target, ports: job.ports.split(",") };
+}
+
+export function nodeScanResult(nodeToken, jobId, openPorts) {
+  const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
+  const dev = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
+  if (!dev) throw Object.assign(new Error("凭据无效"), { status: 401 });
+  const job = db.prepare("SELECT * FROM scan_jobs WHERE id = ? AND device_id = ?").get(jobId, dev.id);
+  if (!job) throw new Error("任务不存在");
+  const open = String(openPorts || "").split(/[,\s]+/).map(Number).filter(Boolean).sort((a, b) => a - b);
+  db.prepare("UPDATE scan_jobs SET status = 'done', result = ?, done_at = ? WHERE id = ?")
+    .run(open.join(","), now(), job.id);
+  return { ok: true, count: open.length };
+}
+
+export function nodeScanStatus(id) {
+  const job = db.prepare("SELECT * FROM scan_jobs WHERE id = ?").get(id);
+  if (!job) throw Object.assign(new Error("任务不存在"), { status: 404 });
+  return {
+    id: job.id, target: job.target, status: job.status,
+    open: job.result ? job.result.split(",").map(Number) : [],
+  };
+}
+
 /** 到某个地址的链路诊断：路由 → ping → 常见端口 TCP，一次看清楚断在哪 */
 export async function pathDiag(host) {
   const { execFileSync } = await import("node:child_process");
@@ -1679,6 +1726,13 @@ export async function api(req, res, url, body) {
     const host = String(body?.host || dev?.mesh_ip || "").trim();
     if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) throw new Error("要一个 IP（设备 mesh 地址或内网地址）");
     return scanPorts(host, String(body?.ports || "").split(/[,\s]+/).filter(Boolean));
+  }
+
+  if (url.pathname === "/api/scan/at-device" && method === "POST") {
+    return createNodeScan(body?.deviceId, body?.target, body?.ports);
+  }
+  if (url.pathname === "/api/scan/at-device" && method === "GET") {
+    return nodeScanStatus(url.searchParams.get("id") || "");
   }
 
   if (url.pathname === "/api/diag/path" && method === "POST") {

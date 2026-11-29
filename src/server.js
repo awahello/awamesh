@@ -6,7 +6,7 @@ import { startConnector, stopConnector, connectorStatus } from "./connector.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cfg, log } from "./config.js";
-import { api, joinPeer, peersForNode, rekeyDevice, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding } from "./api.js";
+import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding } from "./api.js";
 import { pruneSamples } from "./db.js";
 import { startProxy, probeSites } from "./proxy.js";
 import { seedIfEmpty, pruneEvents, addEvent, demoHeartbeat, clearDemo } from "./db.js";
@@ -345,7 +345,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 已登录会话的写操作必须同源（挡 CSRF）
-  if (p.startsWith("/api/") && req.method !== "GET" && p !== "/api/login" && p !== "/api/join" && p !== "/api/join/hit" && p !== "/api/join/rekey") {
+  if (p.startsWith("/api/") && req.method !== "GET" && p !== "/api/login" && p !== "/api/join" && p !== "/api/join/hit" && p !== "/api/join/rekey" && p !== "/api/join/scan-result") {
     if (!sameOriginOk(req)) {
       addEvent("auth", `拒绝跨站写请求（${ip} → ${p}）`);
       return json(res, 403, { error: "跨站请求被拒绝" });
@@ -381,6 +381,43 @@ const server = http.createServer(async (req, res) => {
         backend: backend().name,
         needsLogin: true,
       });
+    }
+
+    if (p === "/api/join/scan" && req.method === "GET") {
+      const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+      const job = nodeScanScript(token);
+      if (!job.jobId) return json(res, 200, { script: "" });
+      const base = publicBase(req);
+      const lines = [
+        "#!/bin/sh",
+        `# awamesh 节点代扫：${job.target}`,
+        `JOB="${job.jobId}"`,
+        `SERVER="${base}"`,
+        `TOKEN="$(cat /etc/wireguard/awa.token 2>/dev/null)"`,
+        `OPEN=""`,
+        `probe() {`,
+        `  if command -v nc >/dev/null 2>&1; then`,
+        `    nc -z -w 1 "$1" "$2" >/dev/null 2>&1 && return 0`,
+        `    nc -w 1 "$1" "$2" </dev/null >/dev/null 2>&1 && return 0`,
+        `  fi`,
+        `  return 1`,
+        `}`,
+        `for P in ${job.ports.join(" ")}; do`,
+        `  probe "${job.target}" "$P" && OPEN="$OPEN$P,"`,
+        `done`,
+        `OPEN="$(printf '%s' "$OPEN" | sed 's/,$//')"`,
+        `curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \\`,
+        `  -d "{\\"jobId\\":\\"$JOB\\",\\"open\\":\\"$OPEN\\"}" "$SERVER/api/join/scan-result" >/dev/null 2>&1 || true`,
+        "",
+      ];
+      res.writeHead(200, { "Content-Type": "text/x-shellscript; charset=utf-8", "Cache-Control": "no-store" });
+      return res.end(lines.join("\n"));
+    }
+
+    if (p === "/api/join/scan-result" && req.method === "POST") {
+      const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+      const body = await readBody(req);
+      return json(res, 200, nodeScanResult(token, body?.jobId, body?.open));
     }
 
     if (p === "/api/join/rekey" && req.method === "POST") {
@@ -818,6 +855,12 @@ function peersInner() {
     "esac",
     "",
     "sh /tmp/awa.state >/dev/null 2>&1 || true",
+    "",
+    "# 顺手领一个「代扫」任务：控制台到不了的内网，让本机自己扫（如 /24 或全端口）",
+    "SCANSH=\"\$(http_get \"\$SERVER/api/join/scan\" 2>/dev/null || true)\"",
+    "case \"\$SCANSH\" in",
+    "  *'#!/bin/sh'*) printf '%s' \"\$SCANSH\" > /tmp/awa-scan.sh; sh /tmp/awa-scan.sh >/dev/null 2>&1 || true ;;",
+    "esac",
   ].join("\n");
 }
 

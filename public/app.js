@@ -1405,6 +1405,7 @@ async function viewSites(main) {
         <button class="btn" id="scGo">全端口扫描</button>
         <button class="btn" id="scSub">扫整个内网</button>
         <button class="btn" id="scDiag">诊断链路</button>
+        <button class="btn" id="scNode">让节点扫描</button>
       </div>
       <div id="scHint" class="dim" style="font-size:11px;margin-bottom:6px"></div>
       <div id="scOut" class="dim" style="font-size:11px;margin-bottom:10px"></div>
@@ -1545,6 +1546,41 @@ async function viewSites(main) {
     if (cidr) autoScan(cidr, (main.querySelector("#scExtra").value || "").trim());
   };
   devSel2.onchange = showHint; showHint();
+
+  const scNode = main.querySelector("#scNode");
+  if (scNode) scNode.onclick = async () => {
+    const out = main.querySelector("#scOut");
+    const devId = main.querySelector("#scDev").value;
+    const ip = main.querySelector("#scIp").value.trim();
+    const target = ip || (main.querySelector("#scDev").selectedOptions[0]?.dataset.ip2 || "").split(",")[0];
+    if (!devId) return toast("先选一台设备", true);
+    if (!target) return toast("要一个目标 IP", true);
+    const extra = (main.querySelector("#scExtra").value || "").trim();
+    const ports = [...new Set([
+      22, 80, 81, 443, 8000, 8080, 8089, 8443, 9000, 10086, 40031,
+      ...extra.split(/[,\s]+/).map(Number).filter(Boolean),
+    ])].join(",");
+    scNode.disabled = true; scNode.textContent = "已下发…";
+    try {
+      const job = await api("/api/scan/at-device", { method: "POST", body: JSON.stringify({ deviceId: devId, target, ports }) });
+      out.textContent = `已下发到 ${job.device} 扫描 ${target}（${job.ports} 个端口），节点每 60 秒同步一次，请稍候…`;
+      for (let i = 0; i < 40; i++) {
+        await new Promise(r => setTimeout(r, 3000));
+        const st = await api(`/api/scan/at-device?id=${encodeURIComponent(job.id)}`);
+        if (st.status === "done") {
+          if (!st.open.length) { out.textContent = `${target}：节点扫完，${job.ports} 个端口都不通`; return; }
+          out.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">${esc(target)} 由节点扫到 ${st.open.length} 个端口，点一下加为源站：</div><div id="scChipsNode"></div>`;
+          renderChips(out.querySelector("#scChipsNode"),
+            st.open.map(pt => ({ label: `${target}:${pt}`, host: target, port: pt })),
+            (x) => addSource(`${x.host}:${x.port}`));
+          return;
+        }
+        out.textContent = `已下发到 ${job.device}，等待节点执行…（${i * 3 + 3}s）`;
+      }
+      out.textContent = "节点还没回结果，稍后刷新页面再试";
+    } catch (e) { out.textContent = e.message; }
+    finally { scNode.disabled = false; scNode.textContent = "让节点扫描"; }
+  };
 
   const scDiag = main.querySelector("#scDiag");
   if (scDiag) scDiag.onclick = async () => {
