@@ -1404,6 +1404,7 @@ async function viewSites(main) {
         <input id="scExtra" placeholder="额外端口（可选）：65000,7000" style="min-width:170px;padding:6px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:12px">
         <button class="btn" id="scGo">全端口扫描</button>
         <button class="btn" id="scSub">扫整个内网</button>
+        <button class="btn" id="scDiag">诊断链路</button>
       </div>
       <div id="scHint" class="dim" style="font-size:11px;margin-bottom:6px"></div>
       <div id="scOut" class="dim" style="font-size:11px;margin-bottom:10px"></div>
@@ -1544,6 +1545,24 @@ async function viewSites(main) {
     if (cidr) autoScan(cidr, (main.querySelector("#scExtra").value || "").trim());
   };
   devSel2.onchange = showHint; showHint();
+
+  const scDiag = main.querySelector("#scDiag");
+  if (scDiag) scDiag.onclick = async () => {
+    const out = main.querySelector("#scOut");
+    const ip = main.querySelector("#scIp").value.trim();
+    const host = ip || (main.querySelector("#scDev").selectedOptions[0]?.dataset.ip || "");
+    if (!host) return toast("选设备或填 IP", true);
+    out.textContent = `诊断到 ${host} 的链路…`;
+    try {
+      const d2 = await api("/api/diag/path", { method: "POST", body: JSON.stringify({ host }) });
+      out.innerHTML = `
+        <div style="font-size:11.5px;margin-bottom:6px"><b>结论：</b>${esc(d2.verdict)}</div>
+        <div class="code block" style="max-height:220px;white-space:pre-wrap">${esc(
+          `ip route get ${host}\n${d2.route}\n\nping://n${d2.ping}//n//nTCP://n` +
+          d2.tcp.map(t => `  ${t.port}  ${t.ok ? "通" : "不通"}`).join("\n")
+        )}</div>`;
+    } catch (e) { out.textContent = e.message; }
+  };
 
   const scSub = main.querySelector("#scSub");
   if (scSub) scSub.onclick = async () => {

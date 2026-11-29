@@ -437,6 +437,49 @@ export function scanJobStatus(id) {
     error: job.error || "", reachable: job.reachable, hint: job.hint || "" };
 }
 
+
+/** 到某个地址的链路诊断：路由 → ping → 常见端口 TCP，一次看清楚断在哪 */
+export async function pathDiag(host) {
+  const { execFileSync } = await import("node:child_process");
+  const net = await import("node:net");
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(String(host || ""))) throw new Error("要一个 IP");
+
+  const run = (cmd, args) => {
+    try {
+      return execFileSync(cmd, args, { encoding: "utf8", timeout: 6000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+    } catch (e) {
+      return `(失败) ${(e.stdout || "") + (e.stderr || "")}`.trim().slice(0, 400);
+    }
+  };
+
+  const route = run("ip", ["route", "get", host]);
+  const ping = run("ping", ["-c", "2", "-W", "2", host]);
+
+  const tcp = async (port) => new Promise((resolve) => {
+    const sock = new net.Socket();
+    let done = false;
+    const fin = (ok) => { if (done) return; done = true; try { sock.destroy(); } catch { /* ignore */ } resolve({ port, ok }); };
+    sock.setTimeout(1200);
+    sock.once("connect", () => fin(true));
+    sock.once("timeout", () => fin(false));
+    sock.once("error", () => fin(false));
+    sock.connect(port, host);
+  });
+  const ports = [22, 80, 443, 8000, 8089, 10086];
+  const results = await Promise.all(ports.map(tcp));
+
+  const loggedIn = route.includes("awa0");
+  return {
+    host, route, ping,
+    tcp: results,
+    verdict: route.startsWith("(失败)")
+      ? (results.some(r => r.ok) ? "容器里没有 ip 命令（不影响使用），端口可达" : "容器缺少 ip/ping 工具，无法判断路由；端口也不通")
+      : (!loggedIn
+          ? "没有走 mesh 的路由：这台设备的内网网段还没发布（设备 → ⋯ → 发布内网网段）"
+          : (!results.some(r => r.ok) ? "路由对了但端口全不通：检查 openwrt 防火墙是否允许 awamesh → lan 转发" : "链路正常")),
+  };
+}
+
 /** 单机全端口扫描（1-65535）：找出这台机器上所有在监听的服务 */
 export async function scanHostFull(host, timeoutMs = 160) {
   const net = await import("node:net");
@@ -1636,6 +1679,10 @@ export async function api(req, res, url, body) {
     const host = String(body?.host || dev?.mesh_ip || "").trim();
     if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) throw new Error("要一个 IP（设备 mesh 地址或内网地址）");
     return scanPorts(host, String(body?.ports || "").split(/[,\s]+/).filter(Boolean));
+  }
+
+  if (url.pathname === "/api/diag/path" && method === "POST") {
+    return pathDiag(String(body?.host || "").trim());
   }
 
   if (url.pathname === "/api/scan-full" && method === "POST") {
