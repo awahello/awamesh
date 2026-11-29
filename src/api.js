@@ -403,6 +403,37 @@ export function connectionHistory(deviceId, days = 3) {
 
 
 
+
+/* 全端口扫描改成后台任务：反代（Cloudflare/nginx）有 60~100 秒上限，同步等待必 504 */
+const scanJobs = new Map();
+
+export function startScanJob(host) {
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(String(host || ""))) throw new Error("要一个 IP");
+  const id = "scan_" + crypto.randomBytes(5).toString("hex");
+  const job = { id, host, state: "running", open: [], done: 0, total: 65535, startedAt: now() };
+  scanJobs.set(id, job);
+  // 只保留最近 20 个任务
+  if (scanJobs.size > 20) {
+    const oldest = [...scanJobs.values()].sort((a, b) => a.startedAt - b.startedAt)[0];
+    scanJobs.delete(oldest.id);
+  }
+  scanHostFull(host, 160).then((r) => {
+    job.state = "done";
+    job.open = r.open;
+    job.done = 65535;
+  }).catch((e) => {
+    job.state = "error";
+    job.error = e.message;
+  });
+  return { id, host, total: 65535 };
+}
+
+export function scanJobStatus(id) {
+  const job = scanJobs.get(id);
+  if (!job) throw Object.assign(new Error("任务不存在或已过期"), { status: 404 });
+  return { id: job.id, host: job.host, state: job.state, open: job.open, total: job.total, error: job.error || "" };
+}
+
 /** 单机全端口扫描（1-65535）：找出这台机器上所有在监听的服务 */
 export async function scanHostFull(host, timeoutMs = 160) {
   const net = await import("node:net");
@@ -1592,7 +1623,11 @@ export async function api(req, res, url, body) {
   }
 
   if (url.pathname === "/api/scan-full" && method === "POST") {
-    return scanHostFull(String(body?.host || "").trim());
+    return startScanJob(String(body?.host || "").trim());
+  }
+
+  if (url.pathname === "/api/scan-full" && method === "GET") {
+    return scanJobStatus(url.searchParams.get("id") || "");
   }
 
   if (url.pathname === "/api/scan-subnet" && method === "POST") {

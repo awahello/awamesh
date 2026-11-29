@@ -1008,6 +1008,23 @@ function renderChips(el, items, onClick, perPage = 30) {
   draw();
 }
 
+
+/** 全端口扫描：后台任务 + 轮询，避免反代 60~100 秒超时（504） */
+async function fullScan(el, host, onDone) {
+  if (el) el.textContent = `全端口扫描 ${host}（1-65535）…`;
+  try {
+    const job = await api("/api/scan-full", { method: "POST", body: JSON.stringify({ host }) });
+    for (let i = 0; i < 90; i++) {
+      await new Promise(r => setTimeout(r, 2000));
+      const st = await api(`/api/scan-full?id=${encodeURIComponent(job.id)}`);
+      if (st.state === "done") { onDone(st.open || []); return; }
+      if (st.state === "error") { if (el) el.textContent = st.error || "扫描失败"; return; }
+      if (el) el.textContent = `全端口扫描 ${host} 进行中…（${i * 2 + 2}s）`;
+    }
+    if (el) el.textContent = "扫描超时，请改用「扫整个内网」";
+  } catch (e) { if (el) el.textContent = e.message; }
+}
+
 async function viewPublishPage(main) {
   const [devs, zones, tun, sn2] = await Promise.all([
     api("/api/devices").catch(() => ({ devices: [] })),
@@ -1232,8 +1249,9 @@ async function viewPublishPage(main) {
     scanFull.disabled = true; scanFull.textContent = "扫描中…";
     try {
       for (const d of picked) {
-        const r = await api("/api/scan-full", { method: "POST", body: JSON.stringify({ host: d.mesh_ip }) }).catch(() => null);
-        (r?.open || []).forEach(pt => all.push(`${d.mesh_ip}:${pt}`));
+        await fullScan(null, d.mesh_ip, (open) => {
+          open.forEach(pt => all.push(`${d.mesh_ip}:${pt}`));
+        });
       }
       const uniq = [...new Set(all)];
       const dl = main.querySelector("#pvSuggest");
@@ -1534,19 +1552,18 @@ async function viewSites(main) {
   if (scBtn) scBtn.onclick = async () => {
     const out = main.querySelector("#scOut");
     const ip = main.querySelector("#scIp").value.trim();
-    const devId = main.querySelector("#scDev").value;
     const host = ip || (main.querySelector("#scDev").selectedOptions[0]?.dataset.ip || "");
     if (!host) return toast("选一台设备或填 IP", true);
-    out.textContent = `扫描 ${host} …`;
+    scBtn.disabled = true; scBtn.textContent = "扫描中…";
     try {
-      const extra = (main.querySelector("#scExtra").value || "").trim();
-      const r = await api("/api/scan", { method: "POST", body: JSON.stringify({ deviceId: ip ? "" : devId, host, ports: extra }) });
-      if (!r.open.length) { out.textContent = `${host} 上没扫到常见端口（可手动填端口后点扫描重试）`; return; }
-      out.innerHTML = `${host} 开着：` + r.open.map(p => `<button class="btn sm" data-port="${p}" style="margin:2px 4px 2px 0">${p}</button>`).join("");
-      out.querySelectorAll("[data-port]").forEach(b => {
-        b.onclick = () => { stRows = stRows.filter(x => x.trim()); stRows.push(`${host}:${b.dataset.port}`); if (!stRows.length) stRows = [""]; stRender(); toast(`已加入 ${host}:${b.dataset.port}`); };
+      await fullScan(out, host, (open) => {
+        if (!open.length) { out.textContent = `${host} 没有任何端口在监听`; return; }
+        out.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">${esc(host)} 共 ${open.length} 个端口，点一下加为源站：</div><div id="scChipsFull"></div>`;
+        renderChips(out.querySelector("#scChipsFull"),
+          open.map(pt => ({ label: `${host}:${pt}`, host, port: pt })),
+          (x) => addSource(`${x.host}:${x.port}`));
       });
-    } catch (e) { out.textContent = e.message; }
+    } finally { scBtn.disabled = false; scBtn.textContent = "全端口扫描"; }
   };
 
   main.querySelector('[data-act="probe"]').onclick = async () => {
