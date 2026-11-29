@@ -20,6 +20,10 @@ if [ "$(id -u)" = "0" ]; then
   # 只想跑面板不要接口：AWA_WG_ENABLE=0 降权到 node。
   # 跨节点转发必须开：节点 A → 控制台 → 节点 B 全靠它
   sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
+  # hub 转发必须关掉反向路径过滤，否则「同一接口进出」的包会被内核丢掉
+  sysctl -w net.ipv4.conf.all.rp_filter=0 >/dev/null 2>&1 || true
+  sysctl -w net.ipv4.conf.default.rp_filter=0 >/dev/null 2>&1 || true
+  for f in /proc/sys/net/ipv4/conf/*/rp_filter; do echo 0 > "$f" 2>/dev/null || true; done
   sysctl -w net.ipv4.conf.all.forwarding=1 >/dev/null 2>&1 || true
   if command -v iptables >/dev/null 2>&1; then
     iptables -C FORWARD -j ACCEPT 2>/dev/null || iptables -I FORWARD -j ACCEPT 2>/dev/null || true
