@@ -1,6 +1,8 @@
 #!/bin/sh
 # 一次跑完所有回归。任何一条挂了就别合并。
 set -e
+echo "⚠  动手前请先读 docs/INCIDENTS.md（踩过的坑与硬约束）"
+echo
 echo "== 静态审计 =="
 python3 scripts/audit.py
 echo "== 端到端 =="

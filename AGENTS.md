@@ -1,0 +1,39 @@
+# 给后续改动者的约定（含 AI）
+
+## 动手前必须做
+
+1. **先读 [`docs/INCIDENTS.md`](docs/INCIDENTS.md)** —— 里面是踩过的每一个坑，逐条对应回归断言。
+2. 改完跑 `./test-all.sh`（当前 29 条），全绿才提交。
+
+## 不可违反的硬约束
+
+| 约束 | 原因 |
+|---|---|
+| 节点只下发「控制台」一个对端 | 多个 `/32` 并存时内核按最具体路由选 peer，行为不可预测 |
+| 不自动在「直连 / 控制台」之间切换 | NAT 环境必然振荡，表现为「好两分钟又断」 |
+| 对端清理必须判空 | `KEEP` 为空会删光所有 peer |
+| 容器启动：`ip_forward=1` + `rp_filter=0` + `FORWARD ACCEPT` + hub `MASQUERADE` | 缺一条就是「能 ping 通控制台、节点之间全丢」 |
+| 生成的 shell 脚本必须 `sh -n` + `dash -n` 通过 | busybox ash 边解析边执行，语法错会让整段脚本静默中止 |
+| 给已有表加列：`CREATE TABLE` 与 `ALTER TABLE` 两处都写 | 老库不会重建表 |
+| 资源成对创建/清理 | 站点↔DNS/隧道、设备↔peer/token、中继↔frps |
+| 401 永不自毁 | 密钥轮换/旧命令会误触发，曾导致节点把自己删干净 |
+
+## 提交信息格式
+
+```
+fix(x.y.z): 现象一句话——根因一句话
+feat(x.y.z): 做了什么，为什么
+test(x.y.z): 新增哪条断言
+```
+
+## 排查顺序（不要再跳步）
+
+```
+1. 设备在线吗        → /api/devices（握手或 HTTP 心跳）
+2. 控制台有它的 peer 吗 → wg show awa0（用设备名查库，别 grep 打码的公钥）
+3. 对端表下发对吗     → curl /api/join/state?format=shell | sh -n
+4. 隧道通吗          → wg show latest-handshakes / transfer 是否增长
+5. 转发通吗          → ip_forward / rp_filter / FORWARD 计数
+```
+
+拿到证据再改代码。禁止"猜一个改一个"。
