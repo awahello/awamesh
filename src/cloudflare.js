@@ -115,6 +115,28 @@ export async function publishIngress(accountId, tunnelId, hostname, backend) {
 }
 
 /** 列账户下的 zone（需要 Zone → Zone → Read） */
+
+/** 给聚合入口自动加 DNS：把 hostname 的 A 记录指向部署端公网 IP */
+export async function ensureDnsFor(hostname, ip, proxied = false) {
+  if (!cfEnabled()) return { ok: false, reason: "没配 Cloudflare" };
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(String(ip || ""))) return { ok: false, reason: "没有可用的公网 IP" };
+
+  const zones = await listZones();
+  const zone = zones.find(z => hostname === z.name || hostname.endsWith("." + z.name));
+  if (!zone) return { ok: false, reason: `域名 ${hostname} 不在任何已托管的 zone 里` };
+
+  const rec = { type: "A", name: hostname, content: ip, ttl: 1, proxied: !!proxied };
+  const exist = await cfApi(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}`);
+  const hit = (exist.result || [])[0];
+  if (hit) {
+    if (hit.content === ip) return { ok: true, reused: true, zone: zone.name, target: ip };
+    await cfApi(`/zones/${zone.id}/dns_records/${hit.id}`, { method: "PATCH", body: JSON.stringify(rec) });
+    return { ok: true, updated: true, zone: zone.name, target: ip };
+  }
+  await cfApi(`/zones/${zone.id}/dns_records`, { method: "POST", body: JSON.stringify(rec) });
+  return { ok: true, created: true, zone: zone.name, target: ip };
+}
+
 export async function listZones() {
   const zones = await cf("/zones?per_page=50").catch(() => []);
   return (zones || []).map(z => ({ id: z.id, name: z.name, status: z.status }));

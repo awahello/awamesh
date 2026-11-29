@@ -1690,7 +1690,7 @@ async function viewSites(main) {
   };
   main.querySelector("#stAdd").onclick = async () => {
     try {
-      await api("/api/sites", { method: "POST", body: JSON.stringify({
+      const r0 = await api("/api/sites", { method: "POST", body: JSON.stringify({
         hostname: main.querySelector("#stHost").value.trim(),
         targets: stRows.map(x => {
           const v = x.trim();
@@ -1703,7 +1703,11 @@ async function viewSites(main) {
         }).filter(Boolean).join("\n"),
         mode: main.querySelector("#stMode").value,
       })});
-      toast("已创建"); render();
+      const dn = (r0 && r0.dns) || {};
+      toast(dn.ok
+        ? `已创建，DNS 已指向 ${dn.target}${dn.created ? "" : "（已存在）"}`
+        : `已创建；DNS 未自动配置：${dn.reason || "未配置 Cloudflare"}`);
+      render();
     } catch (e) { main.querySelector("#stOut").textContent = e.message; }
   };
   const move = async (id, from, to) => {

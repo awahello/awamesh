@@ -1,7 +1,7 @@
 import { cfg } from "./config.js";
 import { db, now, setting, listRelays, listTunnels, listEvents, addEvent } from "./db.js";
 import { backend } from "./backends/index.js";
-import { cfApi as cf, cfEnabled, cfToken, setCfToken, cfAccount, setCfAccount, listAccounts, pingAccount, listTunnels as cfListTunnels, toRows, ensureTunnel, pickTunnel, listTunnelsRaw, publishIngress, zoneFor, pointDns, tunnelToken, listZones } from "./cloudflare.js";
+import { cfApi as cf, cfEnabled, cfToken, setCfToken, cfAccount, setCfAccount, listAccounts, pingAccount, listTunnels as cfListTunnels, toRows, ensureTunnel, pickTunnel, listTunnelsRaw, publishIngress, zoneFor, pointDns, ensureDnsFor, tunnelToken, listZones } from "./cloudflare.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { wg, isManaged } from "./wgsrv.js";
@@ -1894,7 +1894,16 @@ export async function api(req, res, url, body) {
       .run(id, hostname, JSON.stringify(norm), body?.mode === "standby" ? "standby" : "lb", String(body?.note || "").slice(0, 120), now());
     addEvent("site", `新增聚合入口 ${hostname} → ${norm.length} 个源站`);
     const auto = await syncAutoGateways().catch(() => null);
-    return { ok: true, id, auto };
+
+    // 顺手把 DNS 指过来（配置了 Cloudflare 才生效）
+    let dns = { ok: false, reason: "未尝试" };
+    try {
+      const ip = String(effectiveEndpoint("") || "").split(":")[0] || cfg.publicHost || "";
+      dns = await ensureDnsFor(hostname, ip, false);
+      if (dns.ok) addEvent("site", `${hostname} DNS 已指向 ${dns.target}（${dns.zone}）`);
+    } catch (e) { dns = { ok: false, reason: e.message }; }
+
+    return { ok: true, id, auto, dns };
   }
 
 
