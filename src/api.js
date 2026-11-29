@@ -209,7 +209,9 @@ export async function peersForNode(nodeToken, hostHeader) {
         : "";
       let dead = {};
       try { dead = JSON.parse(self.peer_health || "{}"); } catch { /* ignore */ }
-      const usable = p2pGlobal && r.p2p !== 0 && dead[r.public_key] !== 0;
+      // 直连只有在「全局开了 + 这台允许 + 上一轮握手成功」三者都满足时才用；
+      // 任何一项不满足一律走控制台（能通优先于快）。
+      const usable = p2pGlobal && r.p2p !== 0 && dead[r.public_key] !== 0 && String(dead[r.public_key] ?? "") !== "";
       const direct = usable ? (liveEp.get(r.public_key) || dbEp) : "";
       const isMyHub = hubDev && r.id === hubDev.id;
       const meshNet = (cfg.meshCidr || "10.88.0.0/24");
