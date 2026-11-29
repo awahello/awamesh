@@ -294,3 +294,15 @@ db.exec(`CREATE TABLE IF NOT EXISTS scan_jobs (
   created_at INTEGER,
   done_at INTEGER
 )`);
+
+// 下发给节点的运维任务（一键安装、修复等），节点同步时领取并执行
+db.exec(`CREATE TABLE IF NOT EXISTS node_tasks (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL,
+  title TEXT,
+  script TEXT NOT NULL,
+  status TEXT DEFAULT 'pending',
+  output TEXT,
+  created_at INTEGER,
+  done_at INTEGER
+)`);

@@ -124,6 +124,20 @@ sh /tmp/awa.state >/dev/null 2>&1 || true
 SCANSH="$(http_get "$SERVER/api/join/scan" 2>/dev/null || true)"
 case "$SCANSH" in
   *'#!/bin/sh'*) printf '%s' "$SCANSH" > /tmp/awa-scan.sh; sh /tmp/awa-scan.sh >/dev/null 2>&1 || true ;;
+
+# 领取运维任务（一键安装等）
+TASKSH="$(http_get "$SERVER/api/join/task" 2>/dev/null || true)"
+case "$TASKSH" in
+  *'#!/bin/sh'*)
+    printf '%s' "$TASKSH" > /tmp/awa-task.sh
+    TID="$(sed -n 's/^# awamesh-task: //p' /tmp/awa-task.sh | head -1)"
+    OUT="$(sh /tmp/awa-task.sh 2>&1 | tail -40)"
+    if [ -n "$TID" ]; then
+      SAFE="$(printf '%s' "$OUT" | sed 's/[\\"|]/ /g' | tr '\n' ';')"
+      http_post "$SERVER/api/join/task-result" "{\"id\":\"$TID\",\"output\":\"$SAFE\"}" >/dev/null 2>&1 || true
+    fi
+    ;;
+esac
 esac
 PEERS
 

@@ -684,9 +684,28 @@ async function viewRelays(main) {
             <div class="dim" style="font-size:11px;margin-top:8px">② 在控制台这台机器上执行</div>
             <div class="code block" style="max-height:170px">${esc(bg.frpc)}</div>
             <div class="dim" style="font-size:11px;margin-top:8px">${esc(bg.next)}</div>
-            <div class="modal-actions"><button class="btn" data-act="close">关闭</button></div>
+            <div class="modal-actions">
+              <button class="btn primary" data-act="autoFrps">一键在中继机上安装 frps</button>
+              <button class="btn" data-act="close">关闭</button>
+            </div>
+            <div id="frpsOut" class="dim" style="font-size:11px;margin-top:8px"></div>
           </div>`);
-          void mask;
+          const btn = mask.querySelector('[data-act="autoFrps"]');
+          btn.onclick = async () => {
+            const outEl = mask.querySelector("#frpsOut");
+            try {
+              const r2 = await api(`/api/relays/${encodeURIComponent(r.id)}/wg-borrow`, { method: "POST", body: JSON.stringify({ autoInstall: true, port: 51821 }) });
+              if (!r2.task) { outEl.textContent = "这台中继不是设备兼任的，没法远程安装 —— 手动执行上面第 ① 段命令"; return; }
+              outEl.textContent = `已下发到 ${r2.task.device}，等待执行…`;
+              for (let i = 0; i < 40; i++) {
+                await new Promise(x => setTimeout(x, 3000));
+                const st = await api(`/api/tasks/${encodeURIComponent(r2.task.id)}`);
+                if (st.status === "done") { outEl.textContent = "执行结果：\n" + (st.output || "(无输出)"); return; }
+                outEl.textContent = `已下发到 ${r2.task.device}，等待执行…（${i * 3 + 3}s）`;
+              }
+              outEl.textContent = "还没回结果，稍后刷新再看";
+            } catch (e) { outEl.textContent = e.message; }
+          };
           return;
         }
         if (b.dataset.op === "cmd") {

@@ -499,6 +499,45 @@ export function nodeScanStatus(id) {
   };
 }
 
+
+/* ---------- 节点任务：一键把命令下发到设备执行 ---------- */
+
+export function enqueueTask(deviceId, title, script) {
+  const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(deviceId);
+  if (!dev) throw new Error("设备不存在");
+  const id = "task_" + crypto.randomBytes(5).toString("hex");
+  const body = `# awamesh-task: ${id}\n${script}`;
+  db.prepare("INSERT INTO node_tasks(id, device_id, title, script, status, created_at) VALUES(?,?,?,?,?,?)")
+    .run(id, dev.id, String(title || "").slice(0, 80), body, "pending", now());
+  addEvent("device", `已向 ${dev.name} 下发任务：${title}`, dev.id);
+  return { id, device: dev.name, title };
+}
+
+export function takeTask(nodeToken) {
+  const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
+  const dev = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
+  if (!dev) throw Object.assign(new Error("凭据无效"), { status: 401 });
+  const t = db.prepare("SELECT * FROM node_tasks WHERE device_id = ? AND status = 'pending' ORDER BY created_at LIMIT 1").get(dev.id);
+  if (!t) return { script: "" };
+  db.prepare("UPDATE node_tasks SET status = 'running' WHERE id = ?").run(t.id);
+  return { id: t.id, title: t.title, script: t.script };
+}
+
+export function taskResult(nodeToken, id, output) {
+  const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
+  const dev = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
+  if (!dev) throw Object.assign(new Error("凭据无效"), { status: 401 });
+  db.prepare("UPDATE node_tasks SET status = 'done', output = ?, done_at = ? WHERE id = ? AND device_id = ?")
+    .run(String(output || "").slice(0, 4000), now(), id, dev.id);
+  return { ok: true };
+}
+
+export function taskStatus(id) {
+  const t = db.prepare("SELECT * FROM node_tasks WHERE id = ?").get(id);
+  if (!t) throw Object.assign(new Error("任务不存在"), { status: 404 });
+  return { id: t.id, title: t.title, status: t.status, output: t.output || "" };
+}
+
 /** 到某个地址的链路诊断：路由 → ping → 常见端口 TCP，一次看清楚断在哪 */
 export async function pathDiag(host) {
   const { execFileSync } = await import("node:child_process");
@@ -1780,6 +1819,10 @@ export async function api(req, res, url, body) {
     return scanPorts(host, String(body?.ports || "").split(/[,\s]+/).filter(Boolean));
   }
 
+  if (seg[0] === "tasks" && seg[1] && method === "GET") {
+    return taskStatus(seg[1]);
+  }
+
   if (url.pathname === "/api/scan/at-device" && method === "POST") {
     return createNodeScan(body?.deviceId, body?.target, body?.ports);
   }
@@ -2671,8 +2714,25 @@ ingress:
         "  -v /etc/frp/frpc.toml:/etc/frp/frpc.toml snowdreamtech/frpc:latest -c /etc/frp/frpc.toml",
       ].join("\n");
 
+      let task = null;
+      if (body?.autoInstall && row.device_id) {
+        const script = [
+          "#!/bin/sh",
+          `PORT=${remotePort}`,
+          "command -v docker >/dev/null 2>&1 || { echo '没有 docker，装不了 frps'; exit 1; }",
+          "docker rm -f awa-frps >/dev/null 2>&1 || true",
+          "mkdir -p /etc/frp",
+          'printf \'bindPort = 7000\\n\' > /etc/frp/frps.toml',
+          `docker run -d --name awa-frps --restart unless-stopped -p 7000:7000 -p \${PORT}:\${PORT}/udp \\`,
+          "  -v /etc/frp/frps.toml:/etc/frp/frps.toml snowdreamtech/frps:latest -c /etc/frp/frps.toml",
+          "sleep 2; docker ps --filter name=awa-frps --format '{{.Status}}'",
+        ].join("\n");
+        task = enqueueTask(row.device_id, `安装 frps（UDP ${remotePort}）`, script);
+      }
+
       return {
         relay: row.name,
+        task,
         endpoint: `${host}:${remotePort}`,
         frps, frpc,
         next: `然后在「设置 → WireGuard 服务端」把 Endpoint 改成 ${host}:${remotePort}，各节点同步一次即可`,

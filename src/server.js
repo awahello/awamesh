@@ -7,7 +7,7 @@ import { startConnector, stopConnector, connectorStatus } from "./connector.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cfg, log } from "./config.js";
-import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding } from "./api.js";
+import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding } from "./api.js";
 import { pruneSamples } from "./db.js";
 import { startProxy, probeSites } from "./proxy.js";
 import { seedIfEmpty, pruneEvents, addEvent, demoHeartbeat, clearDemo } from "./db.js";
@@ -347,7 +347,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 已登录会话的写操作必须同源（挡 CSRF）
-  if (p.startsWith("/api/") && req.method !== "GET" && p !== "/api/login" && p !== "/api/join" && p !== "/api/join/hit" && p !== "/api/join/rekey" && p !== "/api/join/scan-result") {
+  if (p.startsWith("/api/") && req.method !== "GET" && p !== "/api/login" && p !== "/api/join" && p !== "/api/join/hit" && p !== "/api/join/rekey" && p !== "/api/join/scan-result" && p !== "/api/join/task-result") {
     if (!sameOriginOk(req)) {
       addEvent("auth", `拒绝跨站写请求（${ip} → ${p}）`);
       return json(res, 403, { error: "跨站请求被拒绝" });
@@ -383,6 +383,20 @@ const server = http.createServer(async (req, res) => {
         backend: backend().name,
         needsLogin: true,
       });
+    }
+
+    if (p === "/api/join/task" && req.method === "GET") {
+      const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+      const t = takeTask(token);
+      if (!t.id) return json(res, 200, { script: "" });
+      res.writeHead(200, { "Content-Type": "text/x-shellscript; charset=utf-8", "Cache-Control": "no-store" });
+      return res.end(t.script);
+    }
+
+    if (p === "/api/join/task-result" && req.method === "POST") {
+      const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+      const body = await readBody(req);
+      return json(res, 200, taskResult(token, body?.id, body?.output));
     }
 
     if (p === "/api/join/hubs" && req.method === "GET") {
@@ -892,6 +906,20 @@ function peersInner() {
     "SCANSH=\"\$(http_get \"\$SERVER/api/join/scan\" 2>/dev/null || true)\"",
     "case \"\$SCANSH\" in",
     "  *'#!/bin/sh'*) printf '%s' \"\$SCANSH\" > /tmp/awa-scan.sh; sh /tmp/awa-scan.sh >/dev/null 2>&1 || true ;;",
+    "",
+    "# 领取运维任务（一键安装等）",
+    "TASKSH=\"$(http_get \"$SERVER/api/join/task\" 2>/dev/null || true)\"",
+    "case \"$TASKSH\" in",
+    "  *'#!/bin/sh'*)",
+    "    printf '%s' \"$TASKSH\" > /tmp/awa-task.sh",
+    "    TID=\"$(sed -n 's/^# awamesh-task: //p' /tmp/awa-task.sh | head -1)\"",
+    "    OUT=\"$(sh /tmp/awa-task.sh 2>&1 | tail -40)\"",
+    "    if [ -n \"$TID\" ]; then",
+    "      SAFE=\"$(printf '%s' \"$OUT\" | sed 's/[\\\\\"|]/ /g' | tr '\\n' ';')\"",
+    "      http_post \"$SERVER/api/join/task-result\" \"{\\\"id\\\":\\\"$TID\\\",\\\"output\\\":\\\"$SAFE\\\"}\" >/dev/null 2>&1 || true",
+    "    fi",
+    "    ;;",
+    "esac",
     "esac",
   ].join("\n");
 }
