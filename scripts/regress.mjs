@@ -111,6 +111,15 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 20：跨节点互通的四条硬约束（0.33.6~0.33.8 定案，别再改回去）----
+  const apisrc = fs.readFileSync("src/api.js", "utf8");
+  const entry = fs.readFileSync("docker/entrypoint.sh", "utf8");
+  ok("① 不自动切直连（固定经控制台）", /const usable = false;/.test(apisrc));
+  ok("② 普通节点只下发控制台一个对端", /serverPubOnly/.test(apisrc));
+  ok("③ 对端清理有空列表保护", /if \[ -n "\$KEEP" \]/.test(fs.readFileSync("src/server.js", "utf8")));
+  ok("④ 容器开转发+关 rp_filter+hub SNAT",
+    /ip_forward=1/.test(entry) && /rp_filter=0/.test(entry) && /MASQUERADE/.test(entry));
+
   // ---- 回归 19：join.sh 必须是能跑的脚本（0.32.7，之前 $PORT 未定义 + 语法断裂）----
   const js = await fetch(BASE + "/join.sh?key=awa_0123456789abcdef");
   const jst = await js.text();
