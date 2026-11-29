@@ -649,7 +649,11 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, relayAlive(token));
     }
 
-    if (p === "/api/health") return json(res, 200, { ok: true, version: cfg.version });
+    if (p === "/api/health") {
+      let fwd = -1;
+      try { fwd = Number(fs.readFileSync("/proc/sys/net/ipv4/ip_forward", "utf8").trim()); } catch { /* ignore */ }
+      return json(res, 200, { ok: true, version: cfg.version, forward: fwd });
+    }
 
     if (p.startsWith("/api/")) {
       if (!authed(req)) return json(res, 401, { error: "未登录" });
