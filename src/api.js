@@ -620,35 +620,48 @@ export async function scanSubnet(cidr, ports, focusIp, hostsMode) {
   // 254 台 × 端口数，超过 8000 个探测就砍端口，保证 30 秒内出结果（在下面 hosts 定义后执行）
   const hosts = [];
   for (let i = 1; i <= 254; i++) hosts.push(`${target3}.${i}`);
-  if (hosts.length * plist.length > 8000) {
-    plist = plist.slice(0, Math.max(8, Math.floor(8000 / hosts.length)));
-  }
 
-  const checkOne = (host, port) => new Promise((resolve) => {
+  const checkOne = (host, port, tmo) => new Promise((resolve) => {
     const sock = new net.Socket();
     let done = false;
     const fin = (ok) => { if (done) return; done = true; try { sock.destroy(); } catch { /* ignore */ } resolve(ok ? { host, port } : null); };
-    sock.setTimeout(450);
+    sock.setTimeout(tmo || 700);
     sock.once("connect", () => fin(true));
     sock.once("timeout", () => fin(false));
     sock.once("error", () => fin(false));
     sock.connect(port, host);
   });
 
-  const tasks = [];
-  for (const h of hosts) for (const p of plist) tasks.push(() => checkOne(h, p));
-  const found = [];
-  let idx = 0;
-  const worker = async () => {
-    while (idx < tasks.length) {
-      const t = tasks[idx++];
-      const r = await t();
-      if (r) found.push(r);
-    }
+  const pool = async (tasks, limit) => {
+    const out = [];
+    let i = 0;
+    const worker = async () => {
+      while (i < tasks.length) {
+        const t = tasks[i++];
+        const r = await t();
+        if (r) out.push(r);
+      }
+    };
+    await Promise.all(Array.from({ length: limit }, worker));
+    return out;
   };
-  await Promise.all(Array.from({ length: 120 }, worker));
-  found.sort((a, b) => (a.host < b.host ? -1 : a.host > b.host ? 1 : a.port - b.port));
-  return { cidr, scanned: `${target3}.0/24`, scannedCount: tasks.length, ports: plist.length, note, found };
+
+  // 两段式：先用少量端口（700ms）找出"活着的机器"，再只对这些机器扫其余端口。
+  // 这样既能提高超时（不再漏掉忙的主机），又不会因为 254×31 太慢。
+  const DISCOVER = [22, 80, 443, 8000, 8080];
+  const live = new Set();
+  const first = await pool(hosts.flatMap(h => DISCOVER.map(p => () => checkOne(h, p))), 120);
+  first.forEach(r => live.add(r.host));
+
+  const rest = plist.filter(p => !DISCOVER.includes(p));
+  const second = live.size && rest.length
+    ? await pool([...live].flatMap(h => rest.map(p => () => checkOne(h, p))), 120)
+    : [];
+
+  const found = [...first, ...second].sort((a, b) =>
+    (a.host < b.host ? -1 : a.host > b.host ? 1 : a.port - b.port));
+
+  return { cidr, scanned: `${target3}.0/24`, liveHosts: live.size, ports: plist.length, note, found };
 }
 
 /** 从部署端扫某台设备（或任意内网 IP）上开着的常见端口，方便挑源站 */

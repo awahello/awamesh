@@ -1366,11 +1366,19 @@ async function viewPublishPage(main) {
 /* ---------------- 聚合入口：部署端反代多个源站 ---------------- */
 async function viewSites(main) {
   let scanSeq = 0;   // 切设备时作废在途扫描
-  const [d, dv, sn] = await Promise.all([
+  const [d, dv, sn, cfz, tunz] = await Promise.all([
     api("/api/sites").catch(() => ({ sites: [], port: 0, running: false })),
     api("/api/devices").catch(() => ({ devices: [] })),
     api("/api/subnets").catch(() => ({ subnets: [] })),
+    api("/api/cf/zones").catch(() => ({ zones: [] })),
+    api("/api/tunnels").catch(() => ({ tunnels: [] })),
   ]);
+  // 域名候选：CF 托管域名 + 已发布过的域名 + 已有聚合入口
+  const hostPool = [...new Set([
+    ...(cfz.zones || []).map(z => z.name),
+    ...(tunz.tunnels || []).map(t => t.hostname),
+    ...(d.sites || []).map(s0 => s0.hostname),
+  ].filter(Boolean))];
   d.devices = dv.devices || [];
   const ownerOf = (cidr) => (sn.subnets || []).find(x => x.cidr === cidr);
   const ownCidr = (devId, cidrs) => (cidrs || []).find(c => {
@@ -1386,9 +1394,10 @@ async function viewSites(main) {
     <div class="card" style="margin-bottom:12px">
       <div class="card-h"><b>新建</b><span>${d.running ? "监听 :" + d.port : "未启动"}</span></div>
       ${d.running ? "" : `<div class="dim" style="font-size:11.5px;margin-bottom:10px;color:var(--warn)">聚合入口没起来：检查容器是否映射了 ${d.port || 8080} 端口（compose 里加 "8080:8080"）</div>`}
+      <datalist id="stHostList">${hostPool.map(h => `<option value="${esc(h)}"></option>`).join("")}</datalist>
       <div style="display:grid;grid-template-columns:1.2fr 0.8fr;gap:12px">
         <div><label class="dim" style="font-size:11px">对外域名（DNS 指到本机）</label>
-          <input id="stHost" placeholder="www.example.com" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0"></div>
+          <input id="stHost" list="stHostList" placeholder="选择或输入域名" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0"></div>
         <div><label class="dim" style="font-size:11px">策略</label>
           <select id="stMode" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0;color:var(--text)">
             <option value="lb">负载均衡（轮询）</option>
