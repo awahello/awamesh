@@ -1127,12 +1127,9 @@ export function deployConfig(token, req) {
   if (!dev) throw Object.assign(new Error("部署凭据无效"), { status: 401 });
   if (dev.revoked_at) throw Object.assign(new Error("该设备已吊销"), { status: 401 });
   const peer = db.prepare("SELECT * FROM wg_peers WHERE device_id = ?").get(dev.id);
-  if (!peer?.private_key) {
-    throw Object.assign(
-      new Error("这台是用 join.sh 自助加入的（私钥只在它本机），不能用 /dp/ 重装。接口已经通了就只补同步脚本：TOKEN=$(cat /etc/wireguard/awa.token) && curl -fsSL -H \"Authorization: Bearer $TOKEN\" '<控制台>/api/join/peers.sh' | sh"),
-      { status: 400 }
-    );
-  }
+  // 自助加入（join.sh）的设备控制台没有私钥：不阻塞，配置里用占位符，
+  // 由部署脚本从本机已有 conf 里取回私钥（取不到才报错并提示用「加入链接」）。
+  const keepKey = !peer?.private_key;
 
   const bk = backend();
   const pf = (typeof bk.profile === "function") ? (bk.profile() || {}) : {};
@@ -1144,8 +1141,9 @@ export function deployConfig(token, req) {
     iface: "awa0",
     hostname: dev.name,
     endpoint,
+    keepKey,
     config: clientConfigText({
-      privateKey: peer.private_key,
+      privateKey: keepKey ? "__KEEP_PRIVATE_KEY__" : peer.private_key,
       address: `${peer.address}/${subnet.split("/")[1] || 24}`,
       serverPubKey: pf.serverPub,
       endpoint,

@@ -49,17 +49,37 @@ mkdir -p /etc/wireguard 2>/dev/null || true
 [ -d /etc/wireguard ] || { mkdir -p /etc/wireguard; }
 umask 077
 CONF="/etc/wireguard/$IFACE.conf"
-HTTP="$(curl -sS --max-time 15 -o "$CONF" -w '%{http_code}' "$SERVER/api/deploy/config?token=$TOKEN" 2>/dev/null || echo 000)"
+TMP="$CONF.new"
+HTTP="$(curl -sS --max-time 15 -o "$TMP" -w '%{http_code}' "$SERVER/api/deploy/config?token=$TOKEN" 2>/dev/null || echo 000)"
 case "$HTTP" in
   200) : ;;
   000) die "连不上控制台：$SERVER（检查地址、反代与防火墙）" ;;
   *)
-    REASON="$(sed -n 's/.*"error":"\([^"]*\)".*/\1/p' "$CONF" 2>/dev/null | head -1)"
-    [ -n "$REASON" ] || REASON="$(head -c 200 "$CONF" 2>/dev/null)"
-    rm -f "$CONF"
+    REASON="$(sed -n 's/.*"error":"\([^"]*\)".*/\1/p' "$TMP" 2>/dev/null | head -1)"
+    [ -n "$REASON" ] || REASON="$(head -c 200 "$TMP" 2>/dev/null)"
+    rm -f "$TMP"
     die "拉取配置失败（HTTP $HTTP）：${REASON:-未知原因}"
     ;;
 esac
+
+# 自助加入的设备：控制台没有私钥，配置里是占位符 —— 从本机已有配置取回
+if grep -q "__KEEP_PRIVATE_KEY__" "$TMP" 2>/dev/null; then
+  OLDKEY=""
+  [ -f "$CONF" ] && OLDKEY="$(sed -n 's/^PrivateKey = //p' "$CONF" | head -1)"
+  [ -n "$OLDKEY" ] || OLDKEY="$(sed -n 's/^PrivateKey = //p' /etc/wireguard/awa.token 2>/dev/null | head -1)"
+  if [ -z "$OLDKEY" ] && command -v uci >/dev/null 2>&1; then
+    OLDKEY="$(uci -q get network.awa0.private_key 2>/dev/null || true)"
+  fi
+  if [ -z "$OLDKEY" ]; then
+    rm -f "$TMP"
+    die "这台没有可复用的私钥（本机找不到 awa0.conf）。请用面板「加入链接」重新加入，而不是 /dp/ 重装"
+  fi
+  sed -i "s#__KEEP_PRIVATE_KEY__#$OLDKEY#" "$TMP" 2>/dev/null || {
+    sed "s#__KEEP_PRIVATE_KEY__#$OLDKEY#" "$TMP" > "$TMP.2" && mv "$TMP.2" "$TMP"
+  }
+  echo "    已复用本机私钥（自助加入的设备不会重装密钥）"
+fi
+mv -f "$TMP" "$CONF"
 
 if ! grep -q "^Endpoint = [^<]" "$CONF" 2>/dev/null; then
   rm -f "$CONF"
