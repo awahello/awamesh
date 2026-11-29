@@ -484,6 +484,7 @@ function openMore(dev) {
         <button class="btn" data-op="hist">连接记录（3 天）</button>
         <button class="btn" data-op="retry">重试直连</button>
         <button class="btn" data-op="diag">连接诊断</button>
+        ${dev.lan_cidr ? `<button class="btn" data-op="gw">${String(dev.roles || "").includes("gateway") ? "撤销内网发布（" + esc(dev.lan_cidr) + "）" : "发布内网网段（" + esc(dev.lan_cidr) + "）"}</button>` : ""}
         <button class="btn" data-op="edit">编辑配置（名字/标签/网段/P2P/TS）</button>
         <button class="btn" data-op="roles">角色与网段</button>
         <button class="btn" data-op="publish">发布服务到域名</button>
@@ -508,6 +509,14 @@ function openMore(dev) {
           const r = await api(`/api/devices/${encodeURIComponent(dev.id)}/p2p-retry`, { method: "POST", body: "{}" });
           close(); toast(`已重试直连（目标 ${r.endpoint}），60 秒后看路径`);
           setTimeout(renderView, 1500);
+        } catch (e) { toast(e.message, true); }
+        return;
+      }
+      if (op === "gw") {
+        try {
+          const on = !String(dev.roles || "").includes("gateway");
+          await api(`/api/devices/${encodeURIComponent(dev.id)}/gateway`, { method: "POST", body: JSON.stringify({ enable: on }) });
+          close(); toast(on ? "已发布：" + dev.lan_cidr : "已撤销内网发布"); renderView();
         } catch (e) { toast(e.message, true); }
         return;
       }

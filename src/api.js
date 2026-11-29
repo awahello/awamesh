@@ -1659,6 +1659,37 @@ export async function api(req, res, url, body) {
   }
 
 
+
+  // 一键把「本机上报的内网网段」发布成网关（不想建站点也想让 LAN 访问 mesh 时用）
+  if (seg[0] === "devices" && seg[2] === "gateway" && method === "POST") {
+    const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(seg[1]);
+    if (!dev) throw new Error("设备不存在");
+    const on = body?.enable !== false;
+    const cidrs = splitRoutes(dev.lan_cidr || "");
+    if (on && !cidrs.length) throw new Error("这台上报的内网网段是空的，没法发布");
+
+    let roles = String(dev.roles || "node").split(",").map(x => x.trim()).filter(Boolean);
+    let routes = splitRoutes(dev.routes);
+    if (on) {
+      if (!roles.includes("gateway")) roles.push("gateway");
+      routes = [...new Set([...routes, ...cidrs])];
+      db.prepare("UPDATE devices SET roles = ?, routes = ?, auto_routes = ? WHERE id = ?")
+        .run(roles.join(","), routes.join(","), cidrs.join(","), dev.id);
+    } else {
+      roles = roles.filter(r => r !== "gateway");
+      const auto = splitRoutes(dev.auto_routes || "");
+      routes = routes.filter(r => !auto.includes(r));
+      db.prepare("UPDATE devices SET roles = ?, routes = ?, auto_routes = '' WHERE id = ?")
+        .run(roles.join(","), routes.join(","), dev.id);
+    }
+    const peer = db.prepare("SELECT public_key FROM wg_peers WHERE device_id = ?").get(dev.id);
+    if (isManaged() && peer?.public_key) {
+      try { await wg.setAllowedIps(peer.public_key, allowedFor({ ...dev, roles: roles.join(","), routes: routes.join(",") })); } catch { /* ignore */ }
+    }
+    addEvent("device", `${dev.name} ${on ? "发布" : "撤销"}内网网段 ${cidrs.join(",") || ""}`, dev.id);
+    return { ok: true, roles, routes };
+  }
+
   // 调整源站顺序：顺序即优先级（第一个=主，依次备1/备2…）
   if (seg[0] === "sites" && seg[2] === "update" && method === "POST") {
     const row = db.prepare("SELECT * FROM sites WHERE id = ?").get(seg[1]);
