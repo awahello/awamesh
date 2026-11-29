@@ -12,6 +12,8 @@ const DIR = path.join(os.tmpdir(), "awa-regress-" + Date.now());
 const BASE = `http://127.0.0.1:${PORT}`;
 let cookie = "";
 const fails = [];
+import { spawnSync } from "node:child_process";
+const spawnSyncSh = (f) => { try { return spawnSync("sh", ["-n", f]).status; } catch { return 1; } };
 let n = 0;
 
 const ok = (name, cond, extra = "") => {
@@ -108,6 +110,15 @@ try {
   // ---- 回归 11：/api/bin 需要凭据（0.30.0）----
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
+
+  // ---- 回归 19：join.sh 必须是能跑的脚本（0.32.7，之前 $PORT 未定义 + 语法断裂）----
+  const js = await fetch(BASE + "/join.sh?key=awa_0123456789abcdef");
+  const jst = await js.text();
+  const jf = path.join(DIR, "join.sh");
+  fs.writeFileSync(jf, jst);
+  const r19 = spawnSyncSh(jf);
+  ok("join.sh 语法可执行", js.status === 200 && r19 === 0, "exit=" + r19);
+  ok("join.sh 不再引用未定义的 $PORT", !/\$PORT\b/.test(jst));
 
   // ---- 回归 18：只有 HTTP 上报的节点也算在线（0.32.0）----
   const devs2 = await req("/api/devices");

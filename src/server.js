@@ -118,13 +118,12 @@ PUB="$(wg pubkey < /etc/wireguard/$IFACE.key)"
 
 echo "==> 2.5/4 探测公网地址（决定能不能和别的节点直连）"
 WGPORT="$(wg show "$IFACE" listen-port 2>/dev/null || echo 51820)"
-# 本机监听端口（ss 优先，OpenWrt 用 netstat），面板据此直接给出服务候选，不靠扫描猜
-LPORTS="$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | awk 'NR>1 {n=split($4,a,":"); if (a[n] ~ /^[0-9]+$/) print a[n]}' | sort -un | grep -v -x -e 51820 -e "$PORT" | tr '\n' ',' | sed 's/,$//')"
-    "",
-PUBIP="$(curl -4 -fsS --max-time 6 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 6 https://ifconfig.me 2>/dev/null || curl -fsS --max-time 6 -4 https://ipv4.icanhazip.com 2>/dev/null || true)"
-V6="$(ip -6 addr show scope global 2>/dev/null | sed -n 's/.*inet6 \\([^/]*\\)\\/.*/\\1/p' | grep -vi '^fe80' | head -1)"
+# 本机监听端口（ss 优先，OpenWrt 用 netstat），面板据此直接给出服务候选
+LPORTS="$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | awk 'NR>1 {n=split($4,a,":"); if (a[n] ~ /^[0-9]+$/) print a[n]}' | sort -un | grep -v -x -e 51820 -e "$WGPORT" | tr '\n' ',' | sed 's/,$//')"
+PUBIP="$(curl -4 -fsS --max-time 6 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 6 https://ifconfig.me 2>/dev/null || true)"
+V6="$(ip -6 addr show scope global 2>/dev/null | awk '/inet6/ {split($2,a,"/"); if (a[1] !~ /^fe80/) {print a[1]; exit}}')"
 ENDPOINT=""
-    "# 没有公网 IP 也照常上报：endpoint 留空，控制台会用握手源地址自动学"
+if [ -n "$PUBIP" ]; then
   ENDPOINT="$PUBIP:$WGPORT"
 elif [ -n "$V6" ]; then
   ENDPOINT="[$V6]:$WGPORT"
@@ -925,7 +924,7 @@ function peersInner() {
     "",
     "PORT=\"$(\"$WG\" show \"$IFACE\" listen-port 2>/dev/null || echo 51820)\"",
     "# 监听端口（ss 优先，OpenWrt 用 netstat）",
-    "LPORTS=\"$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | awk 'NR>1 {n=split($4,a,\":\"); if (a[n] ~ /^[0-9]+$/) print a[n]}' | sort -un | grep -v -x -e 51820 -e \"$PORT\" | tr '\\n' ',' | sed 's/,$//' || true)\"",
+    "LPORTS=\"$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | awk 'NR>1 {n=split($4,a,\":\"); if (a[n] ~ /^[0-9]+$/) print a[n]}' | sort -un | grep -v -x -e 51820 -e \"${PORT:-51820}\" | tr '\\n' ',' | sed 's/,$//' || true)\"",
     "",
     "# 测到各入口的 RTT（控制台 + 各中继借出的入口），用于择优",
     "HUBS=\"$(http_get \"$SERVER/api/join/hubs?format=shell\" 2>/dev/null || true)\"",
@@ -958,7 +957,7 @@ function peersInner() {
     "",
     "# 没有公网 IP 也照常上报：endpoint 留空，控制台会用握手源地址自动学",
     "EP=\"\"",
-    "if [ -n \"$PUBIP\" ]; then EP=\"$PUBIP:$PORT\"; fi",
+    "if [ -n \"$PUBIP\" ]; then EP=\"$PUBIP:${PORT:-51820}\"; fi",
     "  http_post \"$SERVER/api/join/hit\" \"{\\\"endpoint\\\":\\\"$EP\\\",\\\"ts\\\":\\\"$TSIP\\\",\\\"lan\\\":\\\"$LAN\\\",\\\"lanip\\\":\\\"$LANIP\\\",\\\"ports\\\":\\\"$LPORTS\\\",\\\"hubRtt\\\":\\\"$RTTS\\\"}\" >/dev/null 2>&1 || true",
     "# (hit end)",
     "  printf '%s' \"$PH\" > /tmp/awa.ph.json 2>/dev/null || true",
