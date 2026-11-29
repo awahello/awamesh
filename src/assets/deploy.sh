@@ -444,6 +444,11 @@ EOF
   systemctl enable --now awa-peers.timer >/dev/null 2>&1 || true
   /usr/local/bin/awa-peers >/dev/null 2>&1 || true
   say "    已启用 awa-peers.timer"
+elif [ -f /etc/crontabs/root ]; then
+  grep -q awa-peers /etc/crontabs/root 2>/dev/null || echo "*/1 * * * * $BINDIR/awa-peers >/dev/null 2>&1" >> /etc/crontabs/root
+  /etc/init.d/cron enable >/dev/null 2>&1 || true
+  /etc/init.d/cron restart >/dev/null 2>&1 || true
+  echo "    ✓ 已写入 /etc/crontabs/root（每 60 秒）"
 elif command -v crontab >/dev/null 2>&1; then
   (crontab -l 2>/dev/null | grep -v awa-peers; echo "*/1 * * * * $BINDIR/awa-peers >/dev/null 2>&1") | crontab - 2>/dev/null || true
   /usr/local/bin/awa-peers >/dev/null 2>&1 || true
