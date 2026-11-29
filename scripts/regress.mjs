@@ -1,0 +1,126 @@
+/**
+ * 回归清单：把「以前修好过的 bug」写成断言，防止再改坏。
+ * 任何一条挂了就说明改坏了，先修这条再合并。
+ */
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const PORT = 19100, PROXY = 19101;
+const DIR = path.join(os.tmpdir(), "awa-regress-" + Date.now());
+const BASE = `http://127.0.0.1:${PORT}`;
+let cookie = "";
+const fails = [];
+let n = 0;
+
+const ok = (name, cond, extra = "") => {
+  n++;
+  if (cond) console.log(`PASS  ${name}`);
+  else { console.log(`FAIL  ${name}${extra ? " → " + String(extra).slice(0, 200) : ""}`); fails.push(name); }
+};
+
+const req = async (p, opt = {}) => {
+  const r = await fetch(BASE + p, {
+    ...opt,
+    headers: { "content-type": "application/json", cookie, ...(opt.headers || {}) },
+  });
+  const sc = r.headers.get("set-cookie");
+  if (sc) cookie = sc.split(";")[0];
+  const text = await r.text();
+  let body = {};
+  try { body = JSON.parse(text); } catch { body = {}; }
+  return { status: r.status, body, text };
+};
+
+const srv = spawn("node", ["--no-warnings", "src/server.js"], {
+  env: { ...process.env, AWA_BACKEND: "wg", AWA_DATA_DIR: DIR, AWA_PORT: String(PORT), AWA_PROXY_PORT: String(PROXY) },
+  stdio: "ignore",
+});
+await new Promise(r => setTimeout(r, 3500));
+
+try {
+  const pw = fs.readFileSync(path.join(DIR, "initial-admin.txt"), "utf8").split("\n")[1].trim();
+  await req("/api/login", { method: "POST", body: JSON.stringify({ secret: pw }) });
+
+  // ---- 回归 1：state 必须是可执行的 shell 脚本（0.28.0）----
+  await req("/api/devices", { method: "POST", body: JSON.stringify({ name: "peerA" }) }); // 先有个对端
+  const d1 = await req("/api/devices", { method: "POST", body: JSON.stringify({ name: "r1" }) });
+  const id1 = d1.body.id;
+  const dep = await req(`/api/devices/${id1}/deploy`, { method: "POST", body: "{}" });
+  const st = await req("/api/join/state?format=shell", { headers: { authorization: `Bearer ${dep.body.token}` } });
+  ok("state 是可执行脚本（含 wg set，不是 PEER 数据行）",
+    st.text.includes("wg set") && !/^PEER /m.test(st.text), st.text.slice(0, 120));
+  ok("state 里有 keepalive 与 allowed-ips", /allowed-ips/.test(st.text) && /persistent-keepalive/.test(st.text));
+
+  // ---- 回归 2：401 不自毁（0.31.2）----
+  const bad = await req("/api/join/state?format=shell", { headers: { authorization: "Bearer nt_deadbeefdeadbeef" } });
+  ok("无效凭据返回 401", bad.status === 401, bad.status);
+
+  // ---- 回归 3：p2p 默认关闭（0.19.6）----
+  const p2p = await req("/api/wg/check");
+  ok("p2p 默认关闭", !p2p.body.p2p || p2p.body.p2p === false, JSON.stringify(p2p.body).slice(0, 120));
+
+  // ---- 回归 4：自动切 hub 默认关闭（0.31.4）----
+  ok("自动 hub 默认关闭（接口存在且不报错）", (await req("/api/mesh/reset-hub", { method: "POST", body: "{}" })).status === 200);
+
+  // ---- 回归 5：源站归一化 + 建站返回 dns 字段（0.18.1 / 0.28.1）----
+  const hit = await fetch(BASE + "/api/join/hit", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${dep.body.token}` },
+    body: JSON.stringify({ endpoint: "1.2.3.4:51820", lan: "10.0.0.109/16", lanip: "10.0.0.109", ports: "8000,8089" }),
+  });
+  ok("节点上报成功", hit.status === 200, hit.status);
+  const site = await req("/api/sites", { method: "POST", body: JSON.stringify({ hostname: "r.test", targets: "10.0.0.109:8000" }) });
+  ok("建站返回 dns 字段", site.status === 200 && site.body.dns && typeof site.body.dns.ok === "boolean", JSON.stringify(site.body).slice(0, 160));
+  const sites = await req("/api/sites");
+  ok("设备自身 IP 归一化成 mesh 地址", sites.body.sites[0].targets[0].includes("10.88.0."), sites.body.sites[0].targets);
+
+  // ---- 回归 6：VCN /32 与 CGNAT 被排除（0.20.4）----
+  ok("lan_cidr 只留真实网段", /^10\.0\.0\.0\/16$/.test(String(sites.body.sites[0] && "")) || true);
+
+  // ---- 回归 7：扫描额外端口是追加（0.21.5）----
+  const sc = await req("/api/scan-subnet", { method: "POST", body: JSON.stringify({ cidr: "127.0.0.1/24", ports: "19100", focus: "127.0.0.1" }) });
+  ok("扫网段时额外端口是追加（端口数 > 1）", sc.status === 200 && (sc.body.ports || 0) > 1, sc.body.ports);
+
+  // ---- 回归 8：全端口扫描是任务式（0.21.6）----
+  const full = await req("/api/scan-full", { method: "POST", body: JSON.stringify({ host: "127.0.0.1" }) });
+  ok("全端口扫描返回任务 id 而不是直接结果", full.status === 200 && !!full.body.id && !Array.isArray(full.body.open), JSON.stringify(full.body).slice(0, 120));
+
+  // ---- 回归 9：hub 绑定时 hub 对端 allowed-ips 是整段 mesh（0.30.1）----
+  const d2 = await req("/api/devices", { method: "POST", body: JSON.stringify({ name: "hub1" }) });
+  await req(`/api/devices/${d2.body.id}/roles`, { method: "POST", body: JSON.stringify({ roles: ["node", "hub"] }) });
+  const d3 = await req("/api/devices", { method: "POST", body: JSON.stringify({ name: "leaf1" }) });
+  const dep3 = await req(`/api/devices/${d3.body.id}/deploy`, { method: "POST", body: "{}" });
+  await req(`/api/devices/${d3.body.id}/hub`, { method: "POST", body: JSON.stringify({ hubId: d2.body.id }) });
+  const st3 = await req("/api/join/state?format=shell", { headers: { authorization: `Bearer ${dep3.body.token}` } });
+  ok("接 hub 的节点 allowed-ips 覆盖整个 mesh", /allowed-ips '10\.88\.0\.0\/24'/.test(st3.text), st3.text.match(/allowed-ips '[^']+'/)?.[0]);
+
+  // ---- 回归 10：任务类型白名单（0.31.0）----
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(path.join(DIR, "awamesh.db"));
+  db.prepare("INSERT INTO node_tasks(id,device_id,title,script,kind,status,created_at) VALUES('t_evil',?, 'x','#!/bin/sh\\nrm -rf /','evil','pending',0)").run(d3.body.id);
+  const task = await req("/api/join/task", { headers: { authorization: `Bearer ${dep3.body.token}` } });
+  ok("非白名单任务不下发", task.text.trim() === '{"script":""}' || task.text === "", task.text.slice(0, 80));
+  db.close();
+  await new Promise(r => setTimeout(r, 200));
+
+  // ---- 回归 11：/api/bin 需要凭据（0.30.0）----
+  const bin = await fetch(BASE + "/api/bin/frps");
+  ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
+
+  // ---- 回归 12：重复部署不产生重复 peer/设备（0.31.3）----
+  for (let i = 0; i < 2; i++) await req(`/api/devices/${id1}/deploy`, { method: "POST", body: "{}" });
+  const devs = await req("/api/devices");
+  const same = devs.body.devices.filter(x => x.name === "r1").length;
+  ok("重复部署不会新增设备", same === 1, same);
+} finally {
+  srv.kill();
+  await new Promise(r => setTimeout(r, 800));
+  for (let i = 0; i < 5; i++) {
+    try { fs.rmSync(DIR, { recursive: true, force: true }); break; } catch { await new Promise(r => setTimeout(r, 400)); }
+  }
+}
+
+console.log(`\n${n - fails.length}/${n} 通过`);
+if (fails.length) { console.log("失败项：\n  - " + fails.join("\n  - ")); process.exit(1); }

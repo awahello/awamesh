@@ -1,0 +1,15 @@
+#!/bin/sh
+# 一次跑完所有回归。任何一条挂了就别合并。
+set -e
+echo "== 静态审计 =="
+python3 scripts/audit.py
+echo "== 端到端 =="
+python3 scripts/e2e.py
+echo "== 历史回归清单 =="
+node scripts/regress.mjs
+echo "== 部署/安全 =="
+node scripts/selftest.mjs
+node scripts/deploy-test.mjs
+node scripts/security-test.mjs
+echo
+echo "✅ 全部通过"
