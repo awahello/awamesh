@@ -205,7 +205,8 @@ async function handler(req, res) {
 let rewriteEnabled = true;      // 内网地址改写（只改属性值，默认开）
 let forceHttps = true;          // https 页面里的 http://同域名 自动纠正（默认开，风险极低）
 let compatMode = false;         // 兼容模式：完全恢复 0.38.x 的透传行为（不改响应体、不动编码）
-let keepHost = false;           // 默认把 Host 换成源站地址：Emlog 等按 Host 判断是否"本站"，不换会掉模板
+let keepHost = true;            // 保留客户端原始 Host：应用按 Host 生成资源地址，
+                                // 换成源站 IP 后静态文件会被路由成 404（发布服务能用的原因就是它保留了 Host）
 export function setRewriteInternal(on) { rewriteEnabled = !!on; }
 export function setForceHttps(on) { forceHttps = !!on; }
 export function setKeepHost(on) { keepHost = !!on; }

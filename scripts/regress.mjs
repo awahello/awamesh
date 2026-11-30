@@ -113,7 +113,7 @@ try {
 
   // ---- 回归 27：三个开关的正确默认（0.40.0）----
   const px3 = fs.readFileSync("src/proxy.js", "utf8");
-  ok("默认把 Host 换成源站（Emlog 按 Host 分支）", /let keepHost = false/.test(px3));
+  ok("默认保留原始 Host（与发布服务一致，静态资源才不被路由成 404）", /let keepHost = true/.test(px3));
   ok("内网地址改写默认开", /let rewriteEnabled = true/.test(px3));
   ok("内网改写只作用于属性值", /href\|src\|action\|poster/.test(px3));
 
