@@ -15,6 +15,11 @@ import { startFrpc, stopFrpc, frpcStatus, startTailscaled, stopTailscaled, tails
 
 const r = (n, d = 0) => Math.round(n * 10 ** d) / 10 ** d;
 
+/** 当前聚合入口监听端口（环境变量 > 面板设置 > 默认 18080，避开 8080 这个高冲突端口） */
+export function proxyPort() {
+  return Number(process.env.AWA_PROXY_PORT || setting("proxy_port") || cfg.proxyPort || 18080);
+}
+
 let ovCache = null;
 
 function overview(devices) {
@@ -2072,7 +2077,7 @@ export async function api(req, res, url, body) {
         if (!account) throw new Error("先填 Cloudflare Account ID（设置 → Cloudflare）");
         const tunnelName = String(body?.tunnelName || setting("cf_tunnel_name") || "awamesh").trim();
         const tun = await pickTunnel(account, tunnelName, setting("cf_tunnel_id") || "");
-        await publishIngress(account, tun.id, hostname, ["http://127.0.0.1:8080"]);
+        await publishIngress(account, tun.id, hostname, [`http://127.0.0.1:${proxyPort()}`]);
         const zone = await zoneFor(hostname);
         if (!zone) throw new Error(`找不到 ${hostname} 的 zone（Token 需要 Zone→DNS→Write）`);
         await pointDns(zone, hostname, tun.id);
@@ -2080,11 +2085,11 @@ export async function api(req, res, url, body) {
         db.prepare(`INSERT INTO tunnels(id,name,hostname,backend,health,latency_ms,last_check,migratable)
           VALUES(?,?,?,?,?,?,?,?)
           ON CONFLICT(id) DO UPDATE SET backend=excluded.backend, name=excluded.name, last_check=excluded.last_check`)
-          .run(`cf_${tun.id}_${hostname}`, `CF · ${hostname}`, hostname, "http://127.0.0.1:8080", "unknown", null, now(), 0);
+          .run(`cf_${tun.id}_${hostname}`, `CF · ${hostname}`, hostname, `http://127.0.0.1:${proxyPort()}`, "unknown", null, now(), 0);
         try { startConnector(token); } catch { /* 已有连接器在跑 */ }
-        tunnel = { ok: true, tunnelId: tun.id, backend: "http://127.0.0.1:8080", access: `https://${hostname}` };
+        tunnel = { ok: true, tunnelId: tun.id, backend: `http://127.0.0.1:${proxyPort()}`, access: `https://${hostname}` };
         dns = { ok: true, target: `${tun.id}.cfargotunnel.com`, zone: zone.name, viaTunnel: true };
-        addEvent("site", `${hostname} 走 Cloudflare 隧道（源站 127.0.0.1:8080）`);
+        addEvent("site", `${hostname} 走 Cloudflare 隧道（源站 127.0.0.1:${proxyPort()}）`);
       } catch (e) {
         tunnel = { ok: false, reason: e.message };
         dns = { ok: false, reason: e.message };
@@ -2094,7 +2099,7 @@ export async function api(req, res, url, body) {
         const ip = String(effectiveEndpoint("") || "").split(":")[0] || cfg.publicHost || "";
         dns = await ensureDnsFor(hostname, ip, false);
         dns.exposePort = exposePort;
-        dns.compose = `      - "${exposePort}:8080"   # ${hostname}`;
+        dns.compose = `      - "${exposePort}:${proxyPort()}"   # ${hostname}`;
         dns.access = exposePort === 80 ? `http://${hostname}` : `http://${hostname}:${exposePort}`;
         if (dns.ok) addEvent("site", `${hostname} DNS 已指向 ${dns.target}，对外端口 ${exposePort}`);
       } catch (e) { dns = { ok: false, reason: e.message }; }
@@ -2230,7 +2235,7 @@ export async function api(req, res, url, body) {
   if (seg[0] === "sites" && seg[2] === "selftest" && method === "POST") {
     const row = db.prepare("SELECT * FROM sites WHERE id = ?").get(seg[1]);
     if (!row) throw new Error("不存在");
-    const port = Number(setting("proxy_port") || cfg.proxyPort || 8080);
+    const port = proxyPort();
     const t0 = Date.now();
     const out = await new Promise((resolve) => {
       const req2 = http.request({ host: "127.0.0.1", port, path: "/", method: "GET", timeout: 5000,

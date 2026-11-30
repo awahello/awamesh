@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import net from "node:net";
 import http from "node:http";
 import fs from "node:fs";
 import { spawn } from "node:child_process";
@@ -1155,11 +1156,29 @@ server.listen(cfg.port, cfg.host, () => {
   setInterval(() => { sampleConnections().catch(() => {}); }, 60_000).unref();
 
   // 聚合入口（本地反代）：把多个源站合成一个域名，默认 8080
-  try {
-    // 端口可自定义：环境变量 > 面板设置 proxy_port > 8080（避免和 NPM 等冲突）
-    const pport = Number(process.env.AWA_PROXY_PORT || setting("proxy_port") || 8080);
-    if (pport) { startProxy(pport); log(`[proxy] 聚合入口监听 :${pport}（面板「聚合入口」配置域名与源站）`); }
-  } catch (e) { log("[proxy] 启动失败：" + e.message); }
+  (async () => {
+    // 端口可自定义：环境变量 > 面板设置 proxy_port > 18080。
+    // 默认用 18080 而不是 8080 —— 8080 被 Tomcat/Jenkins/NPM 之类占用的概率太高。
+    let pport = Number(process.env.AWA_PROXY_PORT || setting("proxy_port") || 18080);
+    if (pport) {
+      // 被占用就自动往后找一个空闲的（写回设置，面板能看到实际端口）
+      const free = (port) => new Promise((res) => {
+        const s2 = net.createServer();
+        s2.once("error", () => res(false));
+        s2.once("listening", () => s2.close(() => res(true)));
+        s2.listen(port, "0.0.0.0");
+      });
+      let picked = pport;
+      for (let i = 0; i < 20 && !(await free(picked)); i++) picked++;
+      if (picked !== pport) {
+        log(`[proxy] ${pport} 被占用，改用 ${picked}`);
+        setting("proxy_port", String(picked));
+      }
+      pport = picked;
+      startProxy(pport);
+      log(`[proxy] 聚合入口监听 :${pport}（面板「聚合入口」配置域名与源站）`);
+    }
+  })().catch((e) => log("[proxy] 启动失败：" + e.message));
   setInterval(() => { probeSites().catch(() => {}); }, 60_000).unref();
   setInterval(() => { const n = pruneSamples(3); if (n) log(`[db] 清理了 ${n} 条 3 天前的连接记录`); }, 6 * 3600_000).unref();
   setInterval(() => probeRelays().catch(() => {}), 60_000).unref();
