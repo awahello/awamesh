@@ -309,6 +309,14 @@ try { db.exec("ALTER TABLE xxx ADD COLUMN kind TEXT"); } catch {}
 2. 应用侧把站点地址改成 `https://域名`（根治）
 3. 开关：聚合入口页「纠正 http→https 资源」（设置项 `force_https`）
 
+### 16.11 cloudflared 不带 X-Forwarded-Proto
+
+**现象**：隧道页面样式仍不全，HTML 里还是 `http://域名/...`。
+**根因**：判断"客户端看到 https"只看了 `X-Forwarded-Proto`，而 cloudflared 转发给容器时是普通 http，
+该头不一定存在，导致纠正逻辑不触发。
+**修复**：判据改为 `X-Forwarded-Proto || CF-Visitor.scheme || 直连 TLS || 站点是隧道模式`。
+隧道站点**一律**按 https 处理资源地址。
+
 ## 五、CI / 构建
 
 ### 17. Actions 里堆了 8 个运行，说好的只留 3 个

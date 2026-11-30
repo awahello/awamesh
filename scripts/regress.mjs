@@ -111,6 +111,9 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 26：隧道站点必须无条件按 https 改写资源（cloudflared 不带 X-Forwarded-Proto）----
+  ok("隧道站点强制 https 资源", /httpsAssets: site\.expose === "tunnel"/.test(fs.readFileSync("src/proxy.js", "utf8")));
+
   // ---- 回归 25：https 页面里的 http://同域名 必须被纠正（0.39.6）----
   const px2 = fs.readFileSync("src/proxy.js", "utf8");
   ok("混合内容纠正默认开启", /let forceHttps = true/.test(px2));

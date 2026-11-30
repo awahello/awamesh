@@ -39,7 +39,7 @@ export function pickTarget(site) {
 const HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
   "te", "trailer", "transfer-encoding", "upgrade"]);
 
-function proxyOnce(req, res, target, body) {
+function proxyOnce(req, res, target, body, opts = {}) {
   return new Promise((resolve) => {
     let u;
     try { u = new URL(target.startsWith("http") ? target : `http://${target}`); }
@@ -86,13 +86,17 @@ function proxyOnce(req, res, target, body) {
       const isHtml = /text\/html|application\/xhtml/i.test(ctype);
       const plain = !enc || enc === "identity";
 
-      const proto = String(req.headers["x-forwarded-proto"] || "").toLowerCase()
-        || (req.socket && req.socket.encrypted ? "https" : "http");
+      // 判定"客户端看到的是 https"：X-Forwarded-Proto / CF-Visitor / 直连 TLS / 隧道站点
+      const xf = String(req.headers["x-forwarded-proto"] || "").toLowerCase();
+      let cfScheme = "";
+      try { cfScheme = String(JSON.parse(req.headers["cf-visitor"] || "{}").scheme || ""); } catch { /* ignore */ }
+      const proto = xf || cfScheme || (req.socket && req.socket.encrypted ? "https" : "")
+        || (opts.httpsAssets ? "https" : "http");
       const host = String(req.headers.host || "");
 
       // ① 混合内容纠正（默认开）：https 页面里的 http://同域名/ 会被浏览器拦截，
       //    Emlog / WordPress 这类应用常把站点地址写成 http，导致样式全丢。
-      const needHttps = forceHttps && proto === "https" && host && isHtml && plain;
+      const needHttps = forceHttps && (proto === "https" || opts.httpsAssets) && host && isHtml && plain;
 
       if (!isHtml || !plain || (!rewriteEnabled && !needHttps)) {
         res.writeHead(pres.statusCode || 502, out);
@@ -172,11 +176,12 @@ async function handler(req, res) {
   for (let i = 0; i < Math.min(2, site.targets.length); i++) {
     const t = pickTarget(site);
     if (!t) break;
-    if (await proxyOnce(req, res, t, body)) return;
+    const opts = { httpsAssets: site.expose === "tunnel" };
+    if (await proxyOnce(req, res, t, body, opts)) return;
 
     // 协议自适应：http 不通就试 https
     const alt = alternateTarget(t);
-    if (alt && (await proxyOnce(req, res, alt, body))) {
+    if (alt && (await proxyOnce(req, res, alt, body, opts))) {
       state.health.set(`${site.id}|${t}`, true);
       return;
     }
