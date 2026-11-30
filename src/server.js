@@ -1179,6 +1179,11 @@ server.listen(cfg.port, cfg.host, () => {
       log(`[proxy] 聚合入口监听 :${pport}（面板「聚合入口」配置域名与源站）`);
     }
   })().catch((e) => log("[proxy] 启动失败：" + e.message));
+  // 把需要的对外端口写给宿主机脚本（scripts/awamesh-ports.sh）
+  setTimeout(() => {
+    import("./api.js").then(m => m.syncExposePortsFile?.()).catch(() => {});
+  }, 6000).unref();
+
   // 升级自愈：等反代起来后，把所有隧道站点的源站指回当前监听端口
   setTimeout(() => {
     import("./api.js").then(m => m.reconcileTunnelBackends?.())

@@ -15,6 +15,23 @@ import { startFrpc, stopFrpc, frpcStatus, startTailscaled, stopTailscaled, tails
 
 const r = (n, d = 0) => Math.round(n * 10 ** d) / 10 ** d;
 
+/**
+ * 把「需要的对外端口」写到 /data/expose-ports.txt，宿主机上的
+ * awamesh-ports 定时脚本读它做 iptables REDIRECT —— 这样加站点时不用重建容器。
+ */
+export function syncExposePortsFile() {
+  try {
+    const ports = new Set();
+    for (const r of db.prepare("SELECT expose, expose_port FROM sites").all()) {
+      if (r.expose !== "tunnel") ports.add(Number(r.expose_port) || 80);
+    }
+    const listen = proxyPort();
+    const body = [`listen=${listen}`, ...[...ports].sort((a, b) => a - b).map(p => `port=${p}`)].join("\n") + "\n";
+    const dir = process.env.AWA_DATA_DIR || "/data";
+    fs.writeFileSync(`${dir}/expose-ports.txt`, body);
+  } catch { /* 写不了就算了，不影响主流程 */ }
+}
+
 /** 当前聚合入口监听端口（环境变量 > 面板设置 > 默认 18080，避开 8080 这个高冲突端口） */
 export function proxyPort() {
   return Number(process.env.AWA_PROXY_PORT || setting("proxy_port") || cfg.proxyPort || 18080);
@@ -2028,6 +2045,7 @@ export async function api(req, res, url, body) {
     if (!ok) throw new Error(`端口 ${port} 启动失败（可能被占用）`);
     const heal = await reconcileTunnelBackends().catch(() => null);
     addEvent("settings", `聚合入口监听端口改为 ${port}`);
+    syncExposePortsFile();
     return { ok: true, port, healed: heal && heal.fixed ? heal.fixed : 0, backend: heal && heal.want };
   }
 
@@ -2093,6 +2111,7 @@ export async function api(req, res, url, body) {
       .run(id, hostname, JSON.stringify(norm), body?.mode === "standby" ? "standby" : "lb",
            String(body?.note || "").slice(0, 120), now(), expose, exposePort);
     addEvent("site", `新增聚合入口 ${hostname} → ${norm.length} 个源站`);
+    syncExposePortsFile();
     const auto = await syncAutoGateways().catch(() => null);
 
     // 对外方式：direct = DNS A 指向本机 80（需要映射 80:8080）
@@ -2232,6 +2251,7 @@ export async function api(req, res, url, body) {
     if (!row) throw new Error("不存在");
     db.prepare("DELETE FROM sites WHERE id = ?").run(seg[1]);
     addEvent("site", `删除聚合入口 ${row.hostname}`);
+    syncExposePortsFile();
 
     // 联动清理：DNS 记录、隧道 ingress 一起删，别留垃圾
     let dns = { ok: false, reason: "未尝试" };

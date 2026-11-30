@@ -1484,7 +1484,7 @@ async function viewSites(main) {
             <option value="80">80（需占用 80）</option>
             <option value="443">443（需占用 443）</option>
             <option value="8080">8080（易冲突）</option>
-            <option value="8000">8000（需自己映射）</option>
+            <option value="8000">8000（自动重定向）</option>
           </select></div>
         <div><label class="dim" style="font-size:11px">策略</label>
           <select id="stMode" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0;color:var(--text)">
@@ -1557,7 +1557,10 @@ async function viewSites(main) {
           <b style="font-size:12.5px">直连模式需要在 docker-compose.yml 里映射这些端口</b>
           <div class="code block" style="margin-top:8px">    ports:
 ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
-          <div class="dim" style="font-size:11px;margin-top:6px">改完 <span class="mono">docker compose up -d</span>；云主机还要在安全列表放行对应 TCP 端口。</div>
+          <div class="dim" style="font-size:11px;margin-top:6px">
+            装了 <span class="mono">awamesh-ports</span> 的话不用改 compose，宿主机自动把上面这些端口重定向到 <span class="mono">:${d.port || 18080}</span>；
+            云主机仍需在安全列表放行这些 TCP 端口。
+          </div>
         </div>`;
       })()}
       <p class="dim" style="font-size:11px;margin:12px 0 0">
