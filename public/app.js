@@ -1455,7 +1455,14 @@ async function viewSites(main) {
   main.innerHTML = `
     <div class="topbar">
       <div><h1>聚合入口</h1><div class="sub">一个域名 → 多个源站（可跨设备、可经网关），按负载或主备转发</div></div>
-      <div class="head-actions"><button class="btn" data-act="probe">探活所有源站</button></div>
+      <div class="head-actions"><button class="btn" data-act="probe" ${(d.sites||[]).length ? "" : "disabled title=\"还没有入口可探活\""}>探活所有源站</button></div>
+    </div>
+
+    <div class="card" style="margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <b style="font-size:12.5px">监听端口</b>
+      <input id="pxPort" type="number" min="1" max="65535" value="${esc(String(d.port || 8080))}" style="width:100px;padding:6px 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
+      <button class="btn sm" id="pxPortSave">保存并重启</button>
+      <span class="dim" style="font-size:11px">当前 <span class="mono">${esc(String(d.port || 8080))}</span>（compose 里要同步映射）</span>
     </div>
 
     <div class="card" style="margin-bottom:12px">
@@ -1463,29 +1470,28 @@ async function viewSites(main) {
       ${d.running ? "" : `<div class="dim" style="font-size:11.5px;margin-bottom:10px;color:var(--warn)">聚合入口没起来：检查容器是否映射了 ${d.port || 8080} 端口（compose 里加 "8080:8080"）</div>`}
       <datalist id="stHostList">${hostPool.map(h => `<option value="${esc(h)}"></option>`).join("")}</datalist>
       <div class="dim" style="font-size:10.5px;margin:2px 0 0">列表只是建议（CF 托管域名 + 已有入口），<b>可以直接输入任意域名</b></div>
-      <div style="display:grid;grid-template-columns:1.2fr 0.8fr 0.8fr;gap:12px">
+      <div style="display:grid;grid-template-columns:1.4fr 1fr 0.7fr 0.9fr;gap:12px">
+        <div><label class="dim" style="font-size:11px" id="stHostLbl">对外域名</label>
+          <input id="stHost" list="stHostList" placeholder="例如 eee.akkdiy.cn" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0"></div>
         <div><label class="dim" style="font-size:11px">对外方式</label>
           <select id="stExpose" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0;color:var(--text)">
             <option value="direct">直连（DNS 指本机 + 映射端口）</option>
             <option value="tunnel">Cloudflare 隧道（不开端口）</option>
           </select></div>
-        <div><label class="dim" style="font-size:11px">对外端口（直连时）</label>
+        <div><label class="dim" style="font-size:11px">对外端口</label>
           <select id="stPort" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0;color:var(--text)">
             <option value="80">80（推荐）</option>
             <option value="8080">8080</option>
             <option value="8000">8000</option>
             <option value="443">443</option>
           </select></div>
-      </div>
-      <div style="display:grid;grid-template-columns:1.2fr 0.8fr;gap:12px">
-        <div><label class="dim" style="font-size:11px">对外域名（DNS 指到本机）</label>
-          <input id="stHost" list="stHostList" placeholder="直接输入新域名，例如 nas.akkdiy.cn" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0"></div>
         <div><label class="dim" style="font-size:11px">策略</label>
           <select id="stMode" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0;color:var(--text)">
             <option value="lb">负载均衡（轮询）</option>
             <option value="standby">主备（第一个为主）</option>
           </select></div>
       </div>
+      <div id="stExposeHint" class="dim" style="font-size:10.5px;margin-top:2px"></div>
       <label class="dim" style="font-size:11px;display:block;margin-top:10px">从设备里挑（先扫这台开了哪些端口）</label>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 10px">
         <select id="scDev" style="padding:6px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);min-width:200px">
@@ -1498,8 +1504,9 @@ async function viewSites(main) {
         <button class="btn" id="scDiag">诊断链路</button>
         <button class="btn" id="scNode">让节点扫描</button>
       </div>
-      <div id="scHint" class="dim" style="font-size:11px;margin-bottom:6px"></div>
+      <div id="scHint" class="dim" style="font-size:11px;margin-bottom:6px">提示：这些是「设备上正在监听的端口」，不一定是对外服务端口，点一下只是把它填进源站</div>
       <div id="scOut" class="dim" style="font-size:11px;margin-bottom:10px"></div>
+      <div id="scPortsWrap"></div>
 
       <label class="dim" style="font-size:11px">源站（第一行是<b>主</b>，下面依次是备1/备2；可跨设备）</label>
       <div id="stRows" style="display:grid;gap:6px;margin:6px 0"></div>
@@ -1511,14 +1518,6 @@ async function viewSites(main) {
     </div>
 
     <div class="card">
-      <div class="card" style="margin-bottom:12px">
-        <b style="font-size:12.5px">聚合入口监听端口</b>
-        <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
-          <input id="pxPort" type="number" min="1" max="65535" value="${esc(String(d.port || 8080))}" style="width:110px;padding:6px 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
-          <button class="btn sm" id="pxPortSave">保存并重启反代</button>
-          <span class="dim" style="font-size:11px">当前 <span class="mono">${esc(String(d.port || 8080))}</span> · 改成空闲端口避开冲突（记得 compose 里同步映射）</span>
-        </div>
-      </div>
       <div class="card-h"><b>已配置</b><span>${(d.sites || []).length} 个域名 · 顺序即优先级</span></div>
       ${(d.sites || []).map(s0 => `
         <div style="border-top:1px solid var(--line);padding:12px 0">
@@ -1565,6 +1564,22 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
         也可以把「发布服务」或 Cloudflare 隧道的源站直接填 <code>http://127.0.0.1:${d.port || 8080}</code>，由这里再分发。
       </p>
     </div>`;
+
+  // 对外方式联动：隧道模式禁用端口，并说明各自要求
+  const exSel = main.querySelector("#stExpose");
+  const exPort = main.querySelector("#stPort");
+  const exHint = main.querySelector("#stExposeHint");
+  const hostLbl = main.querySelector("#stHostLbl");
+  const syncExpose = () => {
+    const tunnel = exSel.value === "tunnel";
+    exPort.disabled = tunnel;
+    exPort.style.opacity = tunnel ? 0.45 : 1;
+    if (hostLbl) hostLbl.textContent = tunnel ? "对外域名（自动 CNAME 到隧道）" : "对外域名（A 记录指到本机）";
+    if (exHint) exHint.innerHTML = tunnel
+      ? "隧道模式：不需要开端口，CF 自动发证书；源站固定由本机反代分发"
+      : `直连模式：需要在 compose 里映射 <code>${exPort.value}:${d.port || 8080}</code>，云主机安全组也要放行 TCP ${exPort.value}`;
+  };
+  if (exSel) { exSel.onchange = syncExpose; exPort.onchange = syncExpose; syncExpose(); }
 
   main.querySelectorAll("[data-fixdns]").forEach(b => {
     b.onclick = async () => {
@@ -1680,11 +1695,14 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
     // 先展示设备自己上报的监听端口（最准，不漏）
     const reported = String(opt?.dataset.ports || "").split(",").filter(Boolean);
     if (reported.length) {
-      const out = main.querySelector("#scOut");
-      out.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">该设备上报的监听端口（点一下加为源站）：</div><div id="scChipsRep"></div>`;
-      renderChips(out.querySelector("#scChipsRep"),
+      // 单独容器：不能被随后的扫描结果覆盖（之前自动扫描会把它冲掉）
+      const wrap = main.querySelector("#scPortsWrap");
+      if (wrap) {
+        wrap.innerHTML = `<div class="dim" style="font-size:11px;margin-bottom:6px">该设备上报的监听端口（点一下加为源站）：</div><div id="scChipsRep"></div>`;
+        renderChips(wrap.querySelector("#scChipsRep"),
         reported.map(p => ({ label: `${ips[0] || ""}:${p}`, host: ips[0] || "", port: p })),
-        (x) => addSource(`${x.host}:${x.port}`));
+          (x) => addSource(`${x.host}:${x.port}`));
+      }
     }
     if (cidr) autoScan(cidr, (main.querySelector("#scExtra").value || "").trim());
   };
