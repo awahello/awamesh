@@ -111,6 +111,11 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 30：L4 透传 + Host 重写 ----
+  const l4 = fs.readFileSync("src/l4proxy.js", "utf8");
+  ok("L4 按 Host 选后端", /parseHost/.test(l4));
+  ok("L4 支持上游域名重写 Host", /upstream_host/.test(l4));
+
   // ---- 回归 29：上游域名（应用按域名选模板）----
   ok("反代支持 upstreamHost", /opts\.upstreamHost/.test(fs.readFileSync("src/proxy.js", "utf8")));
   ok("sites 有 upstream_host 列", /ALTER TABLE sites ADD COLUMN upstream_host/.test(fs.readFileSync("src/db.js", "utf8")));

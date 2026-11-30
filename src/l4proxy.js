@@ -72,10 +72,23 @@ async function route(client, head) {
     let u;
     try { u = new URL(t.startsWith("http") ? t : `http://${t}`); } catch { continue; }
 
+    // 上游域名：应用按 Host 选模板时，用"它认的域名"去请求（只改请求头这一行，响应不动）
+    let out = head;
+    if (site.upstream_host) {
+      const txt = head.toString("latin1");
+      const i = txt.toLowerCase().indexOf("\r\nhost:");
+      if (i >= 0) {
+        const headEnd = txt.indexOf("\r\n", i + 2);
+        if (headEnd > i) {
+          out = Buffer.from(txt.slice(0, i) + "\r\nHost: " + site.upstream_host + txt.slice(headEnd), "latin1");
+        }
+      }
+    }
+
     const ok = await new Promise((resolve) => {
       const up = net.connect({ host: u.hostname, port: Number(u.port) || 80 }, () => {
         state.health.set(`${site.id}|${t}`, true);
-        up.write(head);
+        up.write(out);
         client.pipe(up);
         up.pipe(client);
         client.resume();
