@@ -1179,6 +1179,13 @@ server.listen(cfg.port, cfg.host, () => {
       log(`[proxy] 聚合入口监听 :${pport}（面板「聚合入口」配置域名与源站）`);
     }
   })().catch((e) => log("[proxy] 启动失败：" + e.message));
+  // 升级自愈：等反代起来后，把所有隧道站点的源站指回当前监听端口
+  setTimeout(() => {
+    import("./api.js").then(m => m.reconcileTunnelBackends?.())
+      .then(r => { if (r && r.fixed) log(`[heal] 隧道源站已修正 ${r.fixed} 个 → ${r.want}`); })
+      .catch(() => {});
+  }, 8000).unref();
+
   setInterval(() => { probeSites().catch(() => {}); }, 60_000).unref();
   setInterval(() => { const n = pruneSamples(3); if (n) log(`[db] 清理了 ${n} 条 3 天前的连接记录`); }, 6 * 3600_000).unref();
   setInterval(() => probeRelays().catch(() => {}), 60_000).unref();

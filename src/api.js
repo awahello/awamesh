@@ -919,6 +919,35 @@ function ipInCidr(ip, cidr) {
 }
 
 
+/**
+ * 升级自愈：把隧道站点的 ingress 源站重新指到「当前的监听端口」。
+ * 改端口/升级后如果不跑这一步，隧道会一直指向旧端口 → 浏览器 502 Bad Gateway。
+ */
+export async function reconcileTunnelBackends() {
+  if (!cfEnabled()) return { ok: false, reason: "没配 Cloudflare" };
+  const acc = cfAccount();
+  if (!acc) return { ok: false, reason: "没填 Account ID" };
+  const want = `http://127.0.0.1:${proxyPort()}`;
+  const rows = db.prepare("SELECT * FROM sites WHERE expose = 'tunnel'").all();
+  let fixed = 0;
+  for (const s of rows) {
+    const t = db.prepare("SELECT * FROM tunnels WHERE hostname = ?").get(s.hostname);
+    const m = t && /^cf_([0-9a-f-]{36})_/.exec(t.id);
+    if (!m) continue;
+    try {
+      const cur = await cf(`/accounts/${acc}/cfd_tunnel/${m[1]}/configurations`);
+      const rules = cur?.config?.ingress || [];
+      const hit = rules.find(r => r.hostname === s.hostname);
+      if (hit && hit.service === want) continue;
+      await publishIngress(acc, m[1], s.hostname, [want]);
+      db.prepare("UPDATE tunnels SET backend = ? WHERE hostname = ?").run(want, s.hostname);
+      fixed++;
+    } catch { /* 单条失败不影响其它 */ }
+  }
+  if (fixed) addEvent("site", `升级自愈：${fixed} 个隧道站点的源站已指向 ${want}`);
+  return { ok: true, fixed, want };
+}
+
 /** 把「设备自己的内网 IP」换成它的 mesh IP —— 服务跑在节点本机上，走 mesh 地址最直接 */
 export function normalizeTarget(host) {
   const devs = db.prepare("SELECT id, name, mesh_ip, lan_ip FROM devices WHERE revoked_at IS NULL").all();
@@ -1997,8 +2026,9 @@ export async function api(req, res, url, body) {
     try { stopProxy(); } catch { /* ignore */ }
     const ok = startProxy(port);
     if (!ok) throw new Error(`端口 ${port} 启动失败（可能被占用）`);
+    const heal = await reconcileTunnelBackends().catch(() => null);
     addEvent("settings", `聚合入口监听端口改为 ${port}`);
-    return { ok: true, port };
+    return { ok: true, port, healed: heal && heal.fixed ? heal.fixed : 0, backend: heal && heal.want };
   }
 
   if (url.pathname === "/api/subnets" && method === "GET") {
