@@ -111,6 +111,10 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 22：cf() 已经解包成 result 数组，不能再取 .result（0.34.5）----
+  const cfsrc = fs.readFileSync("src/cloudflare.js", "utf8");
+  ok("cloudflare.js 不再误用 .result", !/\.result \|\| \[\]/.test(cfsrc));
+
   // ---- 回归 21：删除必须联动清理（0.34.1）----
   ok("删站点会清 Cloudflare DNS", /deleteDnsFor\(row\.hostname\)/.test(fs.readFileSync("src/api.js", "utf8")));
   ok("删设备只清自己的发布记录", /backend LIKE \?/.test(fs.readFileSync("src/api.js", "utf8")));

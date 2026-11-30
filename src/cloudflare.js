@@ -126,8 +126,9 @@ export async function ensureDnsFor(hostname, ip, proxied = false) {
   if (!zone) return { ok: false, reason: `域名 ${hostname} 不在任何已托管的 zone 里` };
 
   const rec = { type: "A", name: hostname, content: ip, ttl: 1, proxied: !!proxied };
-  const exist = await cfApi(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}`);
-  const hit = (exist.result || [])[0];
+  // cf() 直接返回 result 数组（不是 {result}），这里不要再用 .result
+  const exist = (await cfApi(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}`)) || [];
+  const hit = exist[0];
   if (hit) {
     if (hit.content === ip) return { ok: true, reused: true, zone: zone.name, target: ip };
     await cfApi(`/zones/${zone.id}/dns_records/${hit.id}`, { method: "PATCH", body: JSON.stringify(rec) });
@@ -143,8 +144,8 @@ export async function deleteDnsFor(hostname) {
   const zones = await listZones();
   const zone = zones.find(z => hostname === z.name || hostname.endsWith("." + z.name));
   if (!zone) return { ok: false, reason: `域名 ${hostname} 不在已托管的 zone 里` };
-  const recs = await cf(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}`);
-  const list = recs.result || [];
+  // 同样：cf() 返回的是 result 数组
+  const list = (await cf(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}`)) || [];
   if (!list.length) return { ok: true, removed: 0 };
   let n = 0;
   for (const r of list) {
