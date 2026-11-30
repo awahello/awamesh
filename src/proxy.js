@@ -79,6 +79,15 @@ function proxyOnce(req, res, target, body, opts = {}) {
       // 内网源站常用自签证书，强制校验会直接 ECONNRESET；这里只对源站放开校验
       ...(isTls ? { rejectUnauthorized: false, servername: u.hostname } : {}),
     }, (pres) => {
+      // 源站自己返回 5xx（典型：同机另一个端口是 NAS 面板/旧服务，回一段它自己的 502 页）
+      // 这种响应不能透传给浏览器，否则用户看到的是「Synology 502」而不是自己的站。
+      // 还有下一个源站就跳过它，交给主备/轮询继续试。
+      if (opts.fallback && (pres.statusCode || 0) >= 500) {
+        try { pres.resume(); } catch { /* ignore */ }
+        resolve(false);
+        return;
+      }
+
       const out = {};
       for (const [k, v] of Object.entries(pres.headers)) {
         if (HOP.has(k.toLowerCase())) continue;
@@ -196,12 +205,21 @@ async function handler(req, res) {
   for await (const c of req) chunks.push(c);
   const body = Buffer.concat(chunks);
 
-  // 最多试 2 个目标：主挂了自动换下一个
-  for (let i = 0; i < Math.min(2, site.targets.length); i++) {
+  // 逐个试源站：连不上、或者返回 5xx（NAS 自己那段 502 页）都换下一个。
+  // 留够次数，避免「列表里混了一个死源站 ⇒ 一半请求是 502」。
+  const attempts = Math.min(4, site.targets.length);
+  const tried = new Set();
+  for (let i = 0; i < attempts; i++) {
     const t = pickTarget(site);
-    if (!t) break;
-    const opts = { httpsAssets: site.expose === "tunnel", upstreamHost: site.upstream_host || "" };
-    if (await proxyOnce(req, res, t, body, opts)) return;
+    if (!t || tried.has(t)) break;
+    tried.add(t);
+    // 后面还有没试过的源站时才允许「5xx 跳过」，否则单源站要原样返回
+    const more = tried.size < attempts;
+    const opts = { httpsAssets: site.expose === "tunnel", upstreamHost: site.upstream_host || "", fallback: more };
+    if (await proxyOnce(req, res, t, body, opts)) {
+      state.health.set(`${site.id}|${t}`, true);
+      return;
+    }
 
     // 协议自适应：http 不通就试 https
     const alt = alternateTarget(t);

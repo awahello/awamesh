@@ -126,6 +126,12 @@ try {
   ok("有手动清缓存接口", /seg\[2\] === "purge"/.test(apisrcPurge));
   ok("面板有清缓存按钮", /data-purge/.test(fs.readFileSync("public/app.js", "utf8")));
 
+  // ---- 回归 32：源站返回 5xx 要自动换下一个（别把 NAS 的 502 页透传出去）----
+  const pxsrcFallback = fs.readFileSync("src/proxy.js", "utf8");
+  ok("源站 5xx 会跳过并换源站", /opts\.fallback && \(pres\.statusCode \|\| 0\) >= 500/.test(pxsrcFallback));
+  ok("多源站时允许 fallback", /fallback: more/.test(pxsrcFallback));
+  ok("清缓存失败返回可读原因", /hint: "Token 需要 Zone → Cache Purge 权限/.test(apisrcPurge));
+
   // ---- 回归 29：上游域名（应用按域名选模板）----
   ok("反代支持 upstreamHost", /opts\.upstreamHost/.test(fs.readFileSync("src/proxy.js", "utf8")));
   ok("sites 有 upstream_host 列", /ALTER TABLE sites ADD COLUMN upstream_host/.test(fs.readFileSync("src/db.js", "utf8")));

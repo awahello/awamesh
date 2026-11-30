@@ -2416,9 +2416,18 @@ export async function api(req, res, url, body) {
   if (seg[0] === "sites" && seg[2] === "purge" && method === "POST") {
     const row = db.prepare("SELECT * FROM sites WHERE id = ?").get(seg[1]);
     if (!row) throw new Error("不存在");
-    const r = await purgeCacheFor(row.hostname);
-    addEvent("site", `${row.hostname} 的 Cloudflare 缓存已清（zone ${r.zone}）`);
-    return r;
+    try {
+      const r = await purgeCacheFor(row.hostname);
+      if (r.ok) addEvent("site", `${row.hostname} 的 Cloudflare 缓存已清（zone ${r.zone}）`);
+      return r;
+    } catch (e) {
+      // 不把 CF 的原始 502 丢给前端（会变成「请求失败（HTTP 502）」这种没信息量的提示）
+      return {
+        ok: false,
+        reason: e.message || "Cloudflare 拒绝清缓存",
+        hint: "Token 需要 Zone → Cache Purge 权限；没有就先去 Cloudflare 后台 Purge Everything",
+      };
+    }
   }
 
   if (url.pathname === "/api/tunnels/gc" && method === "POST") {

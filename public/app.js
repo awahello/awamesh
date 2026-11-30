@@ -1646,6 +1646,7 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
     b.onclick = async () => {
       try {
         const r = await api(`/api/sites/${encodeURIComponent(b.dataset.purge)}/purge`, { method: "POST", body: "{}" });
+        if (r.ok === false) { toast(`${r.reason}${r.hint ? " → " + r.hint : ""}`, true); return; }
         toast(`已清 ${r.hostname} 的缓存（${r.zone}）`);
       } catch (e) { toast(e.message, true); }
     };
