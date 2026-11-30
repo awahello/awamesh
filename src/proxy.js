@@ -106,6 +106,11 @@ export function startProxy(port) {
   return state.server;
 }
 
+export function stopProxy() {
+  try { state.server && state.server.close(); } catch { /* ignore */ }
+  state.server = null;
+}
+
 export function proxyStatus() {
   return { running: !!state.server, port: state.port, sites: listSites().length };
 }

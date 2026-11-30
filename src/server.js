@@ -1156,7 +1156,8 @@ server.listen(cfg.port, cfg.host, () => {
 
   // 聚合入口（本地反代）：把多个源站合成一个域名，默认 8080
   try {
-    const pport = Number(process.env.AWA_PROXY_PORT || 8080);
+    // 端口可自定义：环境变量 > 面板设置 proxy_port > 8080（避免和 NPM 等冲突）
+    const pport = Number(process.env.AWA_PROXY_PORT || setting("proxy_port") || 8080);
     if (pport) { startProxy(pport); log(`[proxy] 聚合入口监听 :${pport}（面板「聚合入口」配置域名与源站）`); }
   } catch (e) { log("[proxy] 启动失败：" + e.message); }
   setInterval(() => { probeSites().catch(() => {}); }, 60_000).unref();

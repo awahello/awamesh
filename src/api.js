@@ -8,7 +8,7 @@ import { wg, isManaged } from "./wgsrv.js";
 import { hostInCidr, clientConfig as clientConfigText } from "./wg.js";
 import { secretSetting, saveSecretSetting, seal, open as unseal } from "./secrets.js";
 import { startConnector, connectorStatus } from "./connector.js";
-import { listSites, probeSites, proxyStatus, parseTargets } from "./proxy.js";
+import { listSites, probeSites, proxyStatus, parseTargets, startProxy, stopProxy } from "./proxy.js";
 import { startFrps, stopFrps, frpsStatus, frpcTemplate } from "./frps.js";
 import { startFrpc, stopFrpc, frpcStatus, startTailscaled, stopTailscaled, tailscaleStatus, tailscaleUp } from "./outbound.js";
 
@@ -1982,6 +1982,19 @@ export async function api(req, res, url, body) {
     return resetHubBinding();
   }
 
+
+  // 聚合入口监听端口可自定义（改完立刻重启反代，不影响其它功能）
+  if (url.pathname === "/api/proxy/port" && method === "POST") {
+    const port = Number(body?.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("端口要在 1-65535 之间");
+    setting("proxy_port", String(port));
+    try { stopProxy(); } catch { /* ignore */ }
+    const ok = startProxy(port);
+    if (!ok) throw new Error(`端口 ${port} 启动失败（可能被占用）`);
+    addEvent("settings", `聚合入口监听端口改为 ${port}`);
+    return { ok: true, port };
+  }
+
   if (url.pathname === "/api/subnets" && method === "GET") {
     return { subnets: effectiveSubnets() };
   }
@@ -2163,7 +2176,14 @@ export async function api(req, res, url, body) {
     if (!row) throw new Error("不存在");
     const targets = (Array.isArray(body?.targets) ? body.targets : parseTargets(row.targets))
       .map(x => String(x).trim()).filter(Boolean)
-      .map(t => (/^https?:\/\//.test(t) ? t : "http://" + t));
+      .map(t => (/^https?:\/\//.test(t) ? t : "http://" + t))
+      // 和新建时一致：设备自己的内网 IP 自动换成 mesh 地址
+      .map(u => {
+        const m = /^(https?:\/\/)([^/:]+)(.*)$/.exec(u);
+        if (!m) return u;
+        const n = normalizeTarget(m[2]);
+        return m[1] + n.host + m[3];
+      });
     db.prepare("UPDATE sites SET targets = ?, mode = ? WHERE id = ?")
       .run(JSON.stringify(targets), body?.mode === "standby" ? "standby" : row.mode, seg[1]);
     addEvent("site", `调整 ${row.hostname} 源站顺序（${targets.length} 个）`);

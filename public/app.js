@@ -1511,6 +1511,14 @@ async function viewSites(main) {
     </div>
 
     <div class="card">
+      <div class="card" style="margin-bottom:12px">
+        <b style="font-size:12.5px">聚合入口监听端口</b>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+          <input id="pxPort" type="number" min="1" max="65535" value="${esc(String(d.port || 8080))}" style="width:110px;padding:6px 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
+          <button class="btn sm" id="pxPortSave">保存并重启反代</button>
+          <span class="dim" style="font-size:11px">当前 <span class="mono">${esc(String(d.port || 8080))}</span> · 改成空闲端口避开冲突（记得 compose 里同步映射）</span>
+        </div>
+      </div>
       <div class="card-h"><b>已配置</b><span>${(d.sites || []).length} 个域名 · 顺序即优先级</span></div>
       ${(d.sites || []).map(s0 => `
         <div style="border-top:1px solid var(--line);padding:12px 0">
@@ -1529,10 +1537,15 @@ async function viewSites(main) {
             ${(s0.targets || []).map((t, i) => `
               <div style="display:flex;align-items:center;gap:8px">
                 <span class="tag ${i === 0 ? "ok" : ""}" style="min-width:44px;justify-content:center">${i === 0 ? "主" : "备" + i}</span>
-                <span class="mono dim" style="flex:1;font-size:11.5px">${esc(t)}</span>
+                <input class="mono stEdit" data-sid="${esc(s0.id)}" data-i="${i}" value="${esc(t)}" style="flex:1;font-size:11.5px;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--text)">
                 <button class="btn sm" data-up="${esc(s0.id)}" data-i="${i}" ${i === 0 ? "disabled" : ""}>▲</button>
                 <button class="btn sm" data-down="${esc(s0.id)}" data-i="${i}" ${i === (s0.targets || []).length - 1 ? "disabled" : ""}>▼</button>
+                <button class="btn sm danger" data-rm="${esc(s0.id)}" data-i="${i}" title="删除这个源站">✕</button>
               </div>`).join("")}
+            <div style="display:flex;gap:6px;margin-top:4px">
+              <input class="stNew" data-sid="${esc(s0.id)}" placeholder="再加一个源站，如 10.0.0.9:8080" style="flex:1;padding:6px 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
+              <button class="btn sm" data-add="${esc(s0.id)}">＋ 增加源站</button>
+            </div>
           </div>
         </div>`).join("") || `<div class="empty">还没有配置</div>`}
       ${(() => {
@@ -1550,6 +1563,14 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
         也可以把「发布服务」或 Cloudflare 隧道的源站直接填 <code>http://127.0.0.1:${d.port || 8080}</code>，由这里再分发。
       </p>
     </div>`;
+
+  const pxSave = main.querySelector("#pxPortSave");
+  if (pxSave) pxSave.onclick = async () => {
+    const port = Number(main.querySelector("#pxPort").value);
+    try { const r = await api("/api/proxy/port", { method: "POST", body: JSON.stringify({ port }) }); toast(`已切到 :${r.port}`); renderView(); }
+    catch (e) { toast(e.message, true); }
+  };
+
 
   const stRowsEl = main.querySelector("#stRows");
   let stRows = [""];
@@ -1785,6 +1806,45 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
     try { await api(`/api/sites/${encodeURIComponent(id)}/update`, { method: "POST", body: JSON.stringify({ targets: list }) }); render(); }
     catch (e) { toast(e.message, true); }
   };
+  // 删除某个源站
+  main.querySelectorAll("[data-rm][data-i]").forEach(b => {
+    b.onclick = async () => {
+      const site = (d.sites || []).find(x => x.id === b.dataset.rm);
+      if (!site) return;
+      const list = [...site.targets];
+      if (list.length <= 1) return toast("至少保留一个源站", true);
+      list.splice(Number(b.dataset.i), 1);
+      try { await api(`/api/sites/${encodeURIComponent(site.id)}/update`, { method: "POST", body: JSON.stringify({ targets: list }) }); toast("已删除源站"); renderView(); }
+      catch (e) { toast(e.message, true); }
+    };
+  });
+  // 增加源站
+  main.querySelectorAll("[data-add]").forEach(b => {
+    b.onclick = async () => {
+      const site = (d.sites || []).find(x => x.id === b.dataset.add);
+      if (!site) return;
+      const inp = main.querySelector(`.stNew[data-sid="${CSS.escape(b.dataset.add)}"]`);
+      const v = (inp && inp.value || "").trim();
+      if (!v) return toast("先填一个源站地址", true);
+      try {
+        await api(`/api/sites/${encodeURIComponent(site.id)}/update`, { method: "POST", body: JSON.stringify({ targets: [...site.targets, v] }) });
+        toast("已添加源站"); renderView();
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+
+  // 直接改源站地址/端口（失焦保存）
+  main.querySelectorAll(".stEdit").forEach(el => {
+    el.onchange = async () => {
+      const site = (d.sites || []).find(x => x.id === el.dataset.sid);
+      if (!site) return;
+      const list = [...site.targets];
+      list[Number(el.dataset.i)] = el.value.trim();
+      try { await api(`/api/sites/${encodeURIComponent(site.id)}/update`, { method: "POST", body: JSON.stringify({ targets: list }) }); toast("已更新源站"); }
+      catch (e) { toast(e.message, true); renderView(); }
+    };
+  });
+
   main.querySelectorAll("[data-up]").forEach(b => {
     b.onclick = () => move(b.dataset.up, Number(b.dataset.i), Number(b.dataset.i) - 1);
   });
