@@ -1480,10 +1480,11 @@ async function viewSites(main) {
           </select></div>
         <div><label class="dim" style="font-size:11px">对外端口</label>
           <select id="stPort" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0;color:var(--text)">
-            <option value="80">80（推荐）</option>
-            <option value="8080">8080</option>
-            <option value="8000">8000</option>
-            <option value="443">443</option>
+            <option value="${d.port || 18080}">${d.port || 18080}（已映射·推荐）</option>
+            <option value="80">80（需占用 80）</option>
+            <option value="443">443（需占用 443）</option>
+            <option value="8080">8080（易冲突）</option>
+            <option value="8000">8000（需自己映射）</option>
           </select></div>
         <div><label class="dim" style="font-size:11px">策略</label>
           <select id="stMode" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0;color:var(--text)">
