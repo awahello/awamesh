@@ -37,3 +37,18 @@ test(x.y.z): 新增哪条断言
 ```
 
 拿到证据再改代码。禁止"猜一个改一个"。
+
+## 交付格式（每次改完必须包含）
+
+任何一次修复/新增，回复必须包含这四段，缺一不算完成：
+
+```
+1. 改了什么        —— 一句话说清根因和修法
+2. 升级命令        —— 可直接复制执行
+   cd /opt/awamesh && docker compose pull && docker compose up -d --force-recreate
+   docker compose exec awamesh sh -c 'wget -qO- http://127.0.0.1:18443/api/health'
+3. 验证命令        —— 用户执行后能自证
+4. 预期输出        —— 看到什么算成功，看到什么说明还有问题
+```
+
+版本号必须真的变了才叫发布成功（发完自己确认一遍 /api/health）。
