@@ -1176,9 +1176,9 @@ server.listen(cfg.port, cfg.host, () => {
       }
       pport = picked;
       const { setRewriteInternal, setForceHttps, setKeepHost } = await import("./proxy.js");
-      setRewriteInternal(setting("rewrite_internal") === "1");
+      setRewriteInternal(setting("rewrite_internal") !== "0");
       setForceHttps(setting("force_https") !== "0");
-      setKeepHost(setting("keep_host") !== "0");
+      setKeepHost(setting("keep_host") === "1");
       startProxy(pport);
       log(`[proxy] 聚合入口监听 :${pport}（面板「聚合入口」配置域名与源站）`);
     }

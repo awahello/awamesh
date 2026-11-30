@@ -117,16 +117,24 @@ function proxyOnce(req, res, target, body, opts = {}) {
         try {
           let html = Buffer.concat(chunks).toString("utf8");
           if (needHttps) {
-            // 只把指向本域名的 http:// 改成 https://（协议相对的 //host 不动）
+            // 精准改写：只动 HTML 属性值里的 http://本域名
+            //   href="http://host/x"  src='http://host/x'  action=... poster=... data-src=...
+            // 绝不碰 <script> 里的普通字符串，避免影响前端逻辑。
             const h = host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            html = html.replace(new RegExp("http://" + h, "g"), "https://" + host);
+            const attrRe = new RegExp(`((?:href|src|action|poster|data-src|data-original|content)\\s*=\\s*["\'])http://${h}`, "gi");
+            html = html.replace(attrRe, "$1https://" + host);
+            // 再处理 CSS 里 url(http://host/...)
+            const cssRe = new RegExp(`url\\((["\']?)http://${h}`, "gi");
+            html = html.replace(cssRe, "url($1https://" + host);
           }
           if (rewriteEnabled) {
+            // 只改属性值里的内网地址，绝不碰 <script> 里的普通字符串
             const origin = `${proto}://${host}`;
-            html = html.replace(
-              /https?:\/\/(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(?::\d{1,5})?/g,
-              origin
-            );
+            const priv = "(?:10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(?:1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3}|192\\.168\\.\\d{1,3}\\.\\d{1,3})(?::\\d{1,5})?";
+            const attrPriv = new RegExp(`((?:href|src|action|poster|data-src|data-original|content)\\s*=\\s*["\'])https?://${priv}`, "gi");
+            html = html.replace(attrPriv, "$1" + origin);
+            const cssPriv = new RegExp(`url\\((["\']?)https?://${priv}`, "gi");
+            html = html.replace(cssPriv, "url($1" + origin);
           }
           const buf = Buffer.from(html, "utf8");
           delete out["content-encoding"];
@@ -194,9 +202,9 @@ async function handler(req, res) {
 
 // HTML 内网地址改写：默认关闭。改写会重排响应体，个别站点（Halo 的 JS 内联数据）
 // 会因此渲染异常，所以做成可选，默认按原样透传。
-let rewriteEnabled = false;     // 内网地址改写（默认关，会改坏部分站点）
+let rewriteEnabled = true;      // 内网地址改写（只改属性值，默认开）
 let forceHttps = true;          // https 页面里的 http://同域名 自动纠正（默认开，风险极低）
-let keepHost = true;            // 是否保留原始 Host（关掉 = 0.38.x 的老行为：Host 换成源站地址）
+let keepHost = false;           // 默认把 Host 换成源站地址：Emlog 等按 Host 判断是否"本站"，不换会掉模板
 export function setRewriteInternal(on) { rewriteEnabled = !!on; }
 export function setForceHttps(on) { forceHttps = !!on; }
 export function setKeepHost(on) { keepHost = !!on; }

@@ -317,6 +317,17 @@ try { db.exec("ALTER TABLE xxx ADD COLUMN kind TEXT"); } catch {}
 **修复**：判据改为 `X-Forwarded-Proto || CF-Visitor.scheme || 直连 TLS || 站点是隧道模式`。
 隧道站点**一律**按 https 处理资源地址。
 
+### 16.12 反代三开关的正确组合（0.40.0 定案）
+
+| 开关 | 默认 | 为什么 |
+|---|---|---|
+| `keep_host` | **关**（Host 换成源站地址） | Emlog/WordPress 按 Host 判断"是不是本站"，Host 不匹配会掉模板（只出菜单、无文章） |
+| `rewrite_internal` | **开**（只改属性值） | 渲染正确后，HTML 里的 `http://内网IP/...` 浏览器访问不到，要换成公网域名 |
+| `force_https` | 开（只改属性值） | https 页面里的 `http://同域名` 会被浏览器拦 |
+
+**关键**：两个改写都**只作用于 `href/src/action/poster/data-src/content` 属性和 CSS `url()`**，
+绝不碰 `<script>` 里的普通字符串 —— 否则会改坏前端逻辑（0.39.3 的教训）。
+
 ## 五、CI / 构建
 
 ### 17. Actions 里堆了 8 个运行，说好的只留 3 个

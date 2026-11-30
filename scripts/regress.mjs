@@ -111,6 +111,12 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 27：三个开关的正确默认（0.40.0）----
+  const px3 = fs.readFileSync("src/proxy.js", "utf8");
+  ok("默认把 Host 换成源站（Emlog 按 Host 分支）", /let keepHost = false/.test(px3));
+  ok("内网地址改写默认开", /let rewriteEnabled = true/.test(px3));
+  ok("内网改写只作用于属性值", /href\|src\|action\|poster/.test(px3));
+
   // ---- 回归 26：隧道站点必须无条件按 https 改写资源（cloudflared 不带 X-Forwarded-Proto）----
   ok("隧道站点强制 https 资源", /httpsAssets: site\.expose === "tunnel"/.test(fs.readFileSync("src/proxy.js", "utf8")));
 
