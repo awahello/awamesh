@@ -57,6 +57,8 @@ function proxyOnce(req, res, target, body) {
     headers["x-forwarded-host"] = req.headers.host || "";
     headers["x-forwarded-proto"] = req.headers["x-forwarded-proto"] || "http";
     headers["x-forwarded-for"] = (req.socket && req.socket.remoteAddress) || "";
+    // 不向上游要压缩：我们要改写 HTML，压缩流没法按文本处理（0.39.3 的乱码就是它）
+    headers["accept-encoding"] = "identity";
     if (body && body.length) headers["content-length"] = String(body.length);
 
     const basePath = u.pathname === "/" ? "" : u.pathname.replace(/\/$/, "");
@@ -82,7 +84,8 @@ function proxyOnce(req, res, target, body) {
       const origin = `${req.headers["x-forwarded-proto"] || "http"}://${req.headers.host || ""}`;
       const isHtml = /text\/html|application\/xhtml/i.test(ctype);
 
-      if (!isHtml) {
+      const enc = String(pres.headers["content-encoding"] || "").toLowerCase();
+      if (!isHtml || (enc && enc !== "identity")) {
         res.writeHead(pres.statusCode || 502, out);
         pres.pipe(res);
         pres.on("end", () => resolve(true));
@@ -104,6 +107,7 @@ function proxyOnce(req, res, target, body) {
             origin
           );
           const buf = Buffer.from(html, "utf8");
+          delete out["content-encoding"];
           delete out["content-length"];
           out["content-length"] = String(buf.length);
           res.writeHead(pres.statusCode || 502, out);

@@ -111,6 +111,9 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 24：改写 HTML 时必须避开压缩体（0.39.4 的乱码）----
+  ok("向上游要 identity 编码", /accept-encoding"\]\s*=\s*"identity"/.test(fs.readFileSync("src/proxy.js", "utf8")));
+
   // ---- 回归 23：反代必须保留 Host 并改写内网绝对地址（0.39.1 / 0.39.3）----
   const pxsrc = fs.readFileSync("src/proxy.js", "utf8");
   ok("反代保留原始 Host（不改写 host 头）", /x-forwarded-host/.test(pxsrc) && !/headers\.host\s*=\s*u\.host/.test(pxsrc));

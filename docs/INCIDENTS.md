@@ -283,6 +283,15 @@ try { db.exec("ALTER TABLE xxx ADD COLUMN kind TEXT"); } catch {}
 1. 反代侧：把 HTML 中指向私网（10./172.16-31./192.168.）的绝对地址改写成本次请求的 `Host`（0.39.3）
 2. 应用侧：把它的「站点地址 / external-url」改成对外域名（更彻底，推荐）
 
+### 16.8 改写 HTML 时踩了 gzip——页面全是乱码
+
+**现象**：页面变成一堆 `�` / 方块字符。
+**根因**：上游返回 `content-encoding: gzip`，我们把压缩字节当 utf8 做正则替换，再带着
+`content-encoding: gzip` 发回去 —— 浏览器解压的是被破坏的流。
+**修复**：向上游请求 `accept-encoding: identity`；改写分支删掉 `content-encoding`；
+万一上游仍返回压缩体，则原样透传不做改写。
+**通用规则**：**任何要改响应体的中间件，都必须先确保拿到的是未压缩内容。**
+
 ## 五、CI / 构建
 
 ### 17. Actions 里堆了 8 个运行，说好的只留 3 个
