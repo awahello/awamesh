@@ -52,3 +52,15 @@ test(x.y.z): 新增哪条断言
 ```
 
 版本号必须真的变了才叫发布成功（发完自己确认一遍 /api/health）。
+
+## 发布后必须核对（别再假成功）
+
+`git push` 的输出可能因网络抖动而丢失，或代理直接 502。**推送完必须核对远端 HEAD**：
+
+```bash
+git rev-parse HEAD
+GIT_TERMINAL_PROMPT=0 git ls-remote origin refs/heads/main
+```
+
+两个哈希一致才算发布成功；不一致就重试 push（本环境代理经常 502，重试几次即可）。
+只有远端提交了，GitHub Actions 才会构建新镜像，用户才 pull 得到。
