@@ -1547,6 +1547,7 @@ async function viewSites(main) {
             ${s0.expose === "tunnel" ? `<button class="btn sm" data-fixdns="${esc(s0.id)}" title="把 DNS 重新指向隧道（修 1002）">修 DNS</button>` : ""}
             ${s0.expose === "tunnel" ? `<button class="btn sm ${s0.passthrough ? "primary" : ""}" data-pass="${esc(s0.id)}" title="走 L4 透传：按 Host 选后端、字节原样转发（保留主备/负载，且不改页面）">${s0.passthrough ? "直通中" : "直通源站"}</button>` : ""}
             <button class="btn sm" data-selftest="${esc(s0.id)}">自测</button>
+            <button class="btn sm" data-purge="${esc(s0.id)}" title="清掉这个域名的 Cloudflare 边缘缓存（页面没样式 / 还是旧内容时先点这个）">清缓存</button>
             <button class="btn sm danger" data-del="${esc(s0.id)}">删除</button>
           </div>
           <div style="margin-top:8px;display:grid;gap:6px">
@@ -1637,6 +1638,15 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
       try {
         const r = await api(`/api/sites/${encodeURIComponent(b.dataset.selftest)}/selftest`, { method: "POST", body: "{}" });
         toast(r.verdict, !r.ok);
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+
+  main.querySelectorAll("[data-purge]").forEach(b => {
+    b.onclick = async () => {
+      try {
+        const r = await api(`/api/sites/${encodeURIComponent(b.dataset.purge)}/purge`, { method: "POST", body: "{}" });
+        toast(`已清 ${r.hostname} 的缓存（${r.zone}）`);
       } catch (e) { toast(e.message, true); }
     };
   });

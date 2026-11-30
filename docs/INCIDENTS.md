@@ -354,6 +354,45 @@ url(["']?)http://HOST                                             → url($1http
 - 转发时把 Host 换成该域名（应用认为"这是本站"→ 桌面版）
 - 返回 HTML 里再把它换回访问域名（浏览器侧仍是你自己的域名）
 
+### 16.15 CSS 被缓存成 JSON —— 页面「内容在、样式全丢」
+
+**现象**
+
+- 同一个源站，`e1.akkdiy.cn` 完全正常，聚合入口 `e.akkdiy.cn` 只有文字、没有任何样式
+- 两个域名的 HTML 几乎一模一样（都进了桌面版模板），只有资源加载不同
+
+**取证（决定性一步）**
+
+```sh
+curl -sS -o /dev/null -w '%{content_type} %{size_download}\n' \
+  'https://e.akkdiy.cn/usr/themes/handsome/assets/css/handsome.min.css?v=9.2.120230801501'
+# application/json 340        ← 正常应为 text/css 154783
+```
+
+响应正文是挑战 JSON（`error_code` / `encrypt_type` / `key` / `nonce`），
+且响应头为 `cf-cache-status: HIT`、`Age: 26335`。
+加一个随机 query（`?cb=...`）后变成 `MISS`，立刻返回正确的 `text/css` 154783 字节。
+
+**根因**
+
+某次请求带着「应用不认识的 Host」打到源站，源站前面的反爬/WAF 返回了挑战 JSON。
+Cloudflare 按**静态资源 URL** 把这条错误响应缓存下来（`Cache-Control: max-age=1` 但边缘没按它过期），
+之后浏览器请求 CSS/JS/图片拿到的都是这段 JSON → 整页无样式。
+换域名（`e1`）请求的是另一份缓存键，所以一切正常。
+
+**修复（0.43.2）**
+
+1. `cloudflare.js` 增加 `purgeCacheFor(hostname)`（`purge_cache` + `hosts`）
+2. 改上游域名 / 切直通 时**自动清缓存**；另加面板「清缓存」按钮与 `POST /api/sites/:id/purge`
+3. 排查顺序：**先看 Content-Type，再看模板**。`application/json` 出现在 css/js/jpg 上，就是缓存中毒
+
+**手动兜底**（Token 没有 Cache Purge 权限时）
+
+Cloudflare 后台 → 该域名 → Caching → Purge Everything，然后强刷（Ctrl+Shift+R）。
+
+**规则**：**凡是「按 Host 生成内容」的入口，改了 Host 就必须清边缘缓存**。
+
+
 ## 五、CI / 构建
 
 ### 17. Actions 里堆了 8 个运行，说好的只留 3 个

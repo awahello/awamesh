@@ -192,6 +192,26 @@ export async function zoneFor(hostname) {
   return null;
 }
 
+/**
+ * 清掉某个域名的 Cloudflare 边缘缓存。
+ *
+ * 为什么必须有：静态资源（css/js/jpg）在边缘是「按 URL 缓存」的。
+ * 如果某次请求源站返回了挑战/拦截 JSON（例如应用反爬、WAF 质询），
+ * 这条错误响应会被当成 css 缓存下来，之后浏览器拿到的 CSS 就是一段 JSON，
+ * 页面表现为「只有内容、没有任何样式」，而另一个域名一切正常。
+ * 一旦 Host 变了（切直通 / 改上游域名），必须清一次，否则旧缓存继续生效。
+ */
+export async function purgeCacheFor(hostname) {
+  if (!cfEnabled()) return { ok: false, reason: "没配 Cloudflare" };
+  const zone = await zoneFor(hostname);
+  if (!zone) return { ok: false, reason: `找不到 ${hostname} 的 zone` };
+  await cf(`/zones/${zone.id}/purge_cache`, {
+    method: "POST",
+    body: JSON.stringify({ hosts: [hostname] }),
+  });
+  return { ok: true, zone: zone.name, hostname };
+}
+
 /** 把域名 CNAME 到 <tunnelId>.cfargotunnel.com 并开启代理（需要 Zone → DNS → Write） */
 export async function pointDns(zone, hostname, tunnelId) {
   const target = `${tunnelId}.cfargotunnel.com`;

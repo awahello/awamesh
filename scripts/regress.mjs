@@ -116,6 +116,16 @@ try {
   ok("L4 按 Host 选后端", /parseHost/.test(l4));
   ok("L4 支持上游域名重写 Host", /upstream_host/.test(l4));
 
+  // ---- 回归 31：Host 变更后必须清 Cloudflare 边缘缓存 ----
+  // 踩过的坑：源站对不认识的 Host 返回挑战 JSON，CF 会把这段 JSON 按 css/js/jpg 的 URL
+  // 缓存下来 → 页面「内容在、样式全丢」，而另一个域名完全正常。
+  const cfsrcPurge = fs.readFileSync("src/cloudflare.js", "utf8");
+  const apisrcPurge = fs.readFileSync("src/api.js", "utf8");
+  ok("cloudflare 有按域名清缓存", /export async function purgeCacheFor/.test(cfsrcPurge));
+  ok("切直通/改上游会清缓存", /purgeCacheFor\(row\.hostname\)/.test(apisrcPurge));
+  ok("有手动清缓存接口", /seg\[2\] === "purge"/.test(apisrcPurge));
+  ok("面板有清缓存按钮", /data-purge/.test(fs.readFileSync("public/app.js", "utf8")));
+
   // ---- 回归 29：上游域名（应用按域名选模板）----
   ok("反代支持 upstreamHost", /opts\.upstreamHost/.test(fs.readFileSync("src/proxy.js", "utf8")));
   ok("sites 有 upstream_host 列", /ALTER TABLE sites ADD COLUMN upstream_host/.test(fs.readFileSync("src/db.js", "utf8")));

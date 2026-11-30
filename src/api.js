@@ -1,7 +1,7 @@
 import { cfg } from "./config.js";
 import { db, now, setting, listRelays, listTunnels, listEvents, addEvent } from "./db.js";
 import { backend } from "./backends/index.js";
-import { cfApi as cf, cfEnabled, cfToken, setCfToken, cfAccount, setCfAccount, listAccounts, pingAccount, listTunnels as cfListTunnels, toRows, ensureTunnel, pickTunnel, listTunnelsRaw, publishIngress, zoneFor, pointDns, ensureDnsFor, deleteDnsFor, removeIngress, tunnelToken, listZones } from "./cloudflare.js";
+import { cfApi as cf, cfEnabled, cfToken, setCfToken, cfAccount, setCfAccount, listAccounts, pingAccount, listTunnels as cfListTunnels, toRows, ensureTunnel, pickTunnel, listTunnelsRaw, publishIngress, zoneFor, pointDns, ensureDnsFor, deleteDnsFor, removeIngress, tunnelToken, listZones, purgeCacheFor } from "./cloudflare.js";
 import crypto from "node:crypto";
 import http from "node:http";
 import fs from "node:fs";
@@ -2289,8 +2289,20 @@ export async function api(req, res, url, body) {
     db.prepare("UPDATE sites SET targets = ?, mode = ?, upstream_host = ? WHERE id = ?")
       .run(JSON.stringify(targets), body?.mode === "standby" ? "standby" : row.mode, uh || null, seg[1]);
     addEvent("site", `调整 ${row.hostname} 源站顺序（${targets.length} 个）`);
+
+    // 换了上游域名 / 直通状态 = 源站返回的页面和资源变了。
+    // 边缘缓存里可能还留着上一次（Host 不对时）生成的挑战 JSON，
+    // 不清掉就会出现「CSS 请求回来一段 JSON，页面完全没样式」。
+    let purged = null;
+    const hostChanged = body?.upstreamHost !== undefined && (uh || "") !== (row.upstream_host || "");
+    const passChanged = body?.passthrough !== undefined && (!!body.passthrough) !== !!row.passthrough;
+    if (hostChanged || passChanged) {
+      purged = await purgeCacheFor(row.hostname).catch(e => ({ ok: false, reason: e.message }));
+      if (purged && purged.ok) addEvent("site", `已清 ${row.hostname} 的 Cloudflare 缓存`);
+    }
+
     const auto = await syncAutoGateways().catch(() => null);
-    return { ok: true, targets, auto };
+    return { ok: true, targets, auto, purged };
   }
 
   if (seg[0] === "sites" && seg[2] === "delete" && method === "POST") {
@@ -2390,12 +2402,23 @@ export async function api(req, res, url, body) {
       : `http://127.0.0.1:${proxyPort()}`;
     await publishIngress(acc, m[1], row.hostname, [backend]);
     db.prepare("UPDATE tunnels SET backend = ? WHERE hostname = ?").run(backend, row.hostname);
+    // 切链路后边缘缓存里还是旧 Host 的结果，必须清掉，否则页面继续是旧的（甚至 CSS 变 JSON）
+    const purged = await purgeCacheFor(row.hostname).catch(e => ({ ok: false, reason: e.message }));
     addEvent("site", `${row.hostname} ${on ? "改为直通源站" : "改回经本地反代"}：${backend}`);
-    return { ok: true, enabled: on, backend };
+    return { ok: true, enabled: on, backend, purged };
   }
 
   if (url.pathname === "/api/sites/probe" && method === "POST") {
     return probeSites();
+  }
+
+  // 手动清缓存：页面「没样式 / 还是旧内容」时先点这个，不用去 CF 后台
+  if (seg[0] === "sites" && seg[2] === "purge" && method === "POST") {
+    const row = db.prepare("SELECT * FROM sites WHERE id = ?").get(seg[1]);
+    if (!row) throw new Error("不存在");
+    const r = await purgeCacheFor(row.hostname);
+    addEvent("site", `${row.hostname} 的 Cloudflare 缓存已清（zone ${r.zone}）`);
+    return r;
   }
 
   if (url.pathname === "/api/tunnels/gc" && method === "POST") {
