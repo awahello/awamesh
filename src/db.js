@@ -304,8 +304,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS sites (
   targets TEXT NOT NULL,
   mode TEXT DEFAULT 'lb',
   note TEXT,
+  expose TEXT,
+  expose_port INTEGER,
   created_at INTEGER
 )`);
+// 老库补列（0.34.3 加的）
+try { db.exec("ALTER TABLE sites ADD COLUMN expose TEXT"); } catch {}
+try { db.exec("ALTER TABLE sites ADD COLUMN expose_port INTEGER"); } catch {}
 
 // 由节点执行的扫描任务（控制台到不了的内网，让那台设备自己扫）
 db.exec(`CREATE TABLE IF NOT EXISTS scan_jobs (
