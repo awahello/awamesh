@@ -111,6 +111,11 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 23：反代必须保留 Host 并改写内网绝对地址（0.39.1 / 0.39.3）----
+  const pxsrc = fs.readFileSync("src/proxy.js", "utf8");
+  ok("反代保留原始 Host（不改写 host 头）", /x-forwarded-host/.test(pxsrc) && !/headers\.host\s*=\s*u\.host/.test(pxsrc));
+  ok("HTML 里的内网绝对地址被改写", /192\\.168|172\\.\(\?:1\[6-9\]/.test(pxsrc) || /text\\\/html/.test(pxsrc));
+
   // ---- 回归 22：cf() 已经解包成 result 数组，不能再取 .result（0.34.5）----
   const cfsrc = fs.readFileSync("src/cloudflare.js", "utf8");
   ok("cloudflare.js 不再误用 .result", !/\.result \|\| \[\]/.test(cfsrc));

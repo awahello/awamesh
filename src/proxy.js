@@ -74,9 +74,46 @@ function proxyOnce(req, res, target, body) {
         if (HOP.has(k.toLowerCase())) continue;
         out[k] = v;
       }
-      res.writeHead(pres.statusCode || 502, out);
-      pres.pipe(res);
-      pres.on("end", () => resolve(true));
+
+      // 应用（Halo / Nextcloud 等）常把内网绝对地址写进 HTML：
+      //   <link href="http://10.0.0.105/themes/x.css">
+      // 浏览器访问不到内网，页面就"裸奔"。这里统一改写成本次请求的对外 origin。
+      const ctype = String(pres.headers["content-type"] || "");
+      const origin = `${req.headers["x-forwarded-proto"] || "http"}://${req.headers.host || ""}`;
+      const isHtml = /text\/html|application\/xhtml/i.test(ctype);
+
+      if (!isHtml) {
+        res.writeHead(pres.statusCode || 502, out);
+        pres.pipe(res);
+        pres.on("end", () => resolve(true));
+        pres.on("error", () => resolve(true));
+        return;
+      }
+
+      const chunks = [];
+      let size = 0;
+      pres.on("data", (c) => {
+        size += c.length;
+        if (size <= 4 * 1024 * 1024) chunks.push(c);   // 只处理 4MB 以内的 HTML
+      });
+      pres.on("end", () => {
+        try {
+          let html = Buffer.concat(chunks).toString("utf8");
+          html = html.replace(
+            /https?:\/\/(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(?::\d{1,5})?/g,
+            origin
+          );
+          const buf = Buffer.from(html, "utf8");
+          delete out["content-length"];
+          out["content-length"] = String(buf.length);
+          res.writeHead(pres.statusCode || 502, out);
+          res.end(buf);
+        } catch {
+          res.writeHead(pres.statusCode || 502, out);
+          res.end();
+        }
+        resolve(true);
+      });
       pres.on("error", () => resolve(true));
     });
 
