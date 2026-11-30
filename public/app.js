@@ -1517,6 +1517,10 @@ async function viewSites(main) {
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <b class="mono">${esc(s0.hostname)}</b>
             <span class="tag ${s0.mode === "standby" ? "warn" : "info"}">${s0.mode === "standby" ? "主备" : "负载均衡"}</span>
+            ${s0.expose === "tunnel"
+              ? `<span class="tag ok">隧道</span><span class="dim mono" style="font-size:11px">https://${esc(s0.hostname)}</span>`
+              : `<span class="tag ${s0.expose_port && s0.expose_port !== 80 ? "warn" : ""}">直连 :${esc(String(s0.expose_port || 80))}</span>
+                 <span class="dim mono" style="font-size:11px">http://${esc(s0.hostname)}${(!s0.expose_port || s0.expose_port === 80) ? "" : ":" + esc(String(s0.expose_port))}</span>`}
             <span class="dim" style="font-size:11px">${(s0.targets || []).length} 个源站</span>
             <span style="flex:1"></span>
             <button class="btn sm danger" data-del="${esc(s0.id)}">删除</button>
@@ -1531,6 +1535,16 @@ async function viewSites(main) {
               </div>`).join("")}
           </div>
         </div>`).join("") || `<div class="empty">还没有配置</div>`}
+      ${(() => {
+        const need = [...new Set((d.sites || []).filter(x => x.expose !== "tunnel").map(x => Number(x.expose_port) || 80))];
+        if (!need.length) return "";
+        return `<div class="card" style="margin-top:12px;border-color:var(--warn)">
+          <b style="font-size:12.5px">直连模式需要在 docker-compose.yml 里映射这些端口</b>
+          <div class="code block" style="margin-top:8px">    ports:
+${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
+          <div class="dim" style="font-size:11px;margin-top:6px">改完 <span class="mono">docker compose up -d</span>；云主机还要在安全列表放行对应 TCP 端口。</div>
+        </div>`;
+      })()}
       <p class="dim" style="font-size:11px;margin:12px 0 0">
         用法：DNS 把域名指到本机 → 容器映射 <code>:${d.port || 8080}</code> → 访问域名即可。
         也可以把「发布服务」或 Cloudflare 隧道的源站直接填 <code>http://127.0.0.1:${d.port || 8080}</code>，由这里再分发。

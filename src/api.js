@@ -2038,15 +2038,17 @@ export async function api(req, res, url, body) {
     if (!targets.length) throw new Error("至少一个源站，例：10.0.0.109:8000");
     const norm = targets.map(t => (/^https?:\/\//.test(t) ? t : "http://" + t));
     const id = "site_" + crypto.randomBytes(4).toString("hex");
-    db.prepare("INSERT INTO sites(id,hostname,targets,mode,note,created_at) VALUES(?,?,?,?,?,?)")
-      .run(id, hostname, JSON.stringify(norm), body?.mode === "standby" ? "standby" : "lb", String(body?.note || "").slice(0, 120), now());
+    const expose = String(body?.expose || "direct") === "tunnel" ? "tunnel" : "direct";
+    const exposePort = Number(body?.exposePort) > 0 ? Number(body.exposePort) : 80;
+    db.prepare("INSERT INTO sites(id,hostname,targets,mode,note,created_at,expose,expose_port) VALUES(?,?,?,?,?,?,?,?)")
+      .run(id, hostname, JSON.stringify(norm), body?.mode === "standby" ? "standby" : "lb",
+           String(body?.note || "").slice(0, 120), now(), expose, exposePort);
     addEvent("site", `新增聚合入口 ${hostname} → ${norm.length} 个源站`);
     const auto = await syncAutoGateways().catch(() => null);
 
     // 对外方式：direct = DNS A 指向本机 80（需要映射 80:8080）
     //          tunnel = 走 Cloudflare 隧道，源站固定 http://127.0.0.1:8080（不用开端口）
-    const expose = String(body?.expose || "direct") === "tunnel" ? "tunnel" : "direct";
-    const exposePort = Number(body?.exposePort) > 0 ? Number(body.exposePort) : 80;
+
     let dns = { ok: false, reason: "未尝试" };
     let tunnel = null;
 

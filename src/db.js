@@ -123,6 +123,9 @@ try { db.exec("ALTER TABLE devices ADD COLUMN peer_health TEXT"); } catch {}
 // 多 hub：这台设备接入哪个 hub（空 = 控制台）
 try { db.exec("ALTER TABLE devices ADD COLUMN hub_id TEXT"); } catch {}
 try { db.exec("ALTER TABLE devices ADD COLUMN hub_miss INTEGER DEFAULT 0"); } catch {}
+// 聚合入口的对外方式：direct（DNS 直连，需映射端口）/ tunnel（CF 隧道）
+try { db.exec("ALTER TABLE sites ADD COLUMN expose TEXT"); } catch {}
+try { db.exec("ALTER TABLE sites ADD COLUMN expose_port INTEGER"); } catch {}
 // 最近一次 HTTP 上报时间：握手之外的第二条"在线"依据
 try { db.exec("ALTER TABLE devices ADD COLUMN last_hit INTEGER"); } catch {}
 // 经 Tailscale 回连（设备没有公网/不能开端口时用）
