@@ -54,6 +54,7 @@ function proxyOnce(req, res, target, body, opts = {}) {
       if (HOP.has(k.toLowerCase())) continue;
       headers[k] = v;
     }
+    if (!keepHost && req.headers.host) headers.host = `${u.hostname}${u.port ? ":" + u.port : ""}`;
     headers["x-forwarded-host"] = req.headers.host || "";
     headers["x-forwarded-proto"] = req.headers["x-forwarded-proto"] || "http";
     headers["x-forwarded-for"] = (req.socket && req.socket.remoteAddress) || "";
@@ -195,8 +196,10 @@ async function handler(req, res) {
 // 会因此渲染异常，所以做成可选，默认按原样透传。
 let rewriteEnabled = false;     // 内网地址改写（默认关，会改坏部分站点）
 let forceHttps = true;          // https 页面里的 http://同域名 自动纠正（默认开，风险极低）
+let keepHost = true;            // 是否保留原始 Host（关掉 = 0.38.x 的老行为：Host 换成源站地址）
 export function setRewriteInternal(on) { rewriteEnabled = !!on; }
 export function setForceHttps(on) { forceHttps = !!on; }
+export function setKeepHost(on) { keepHost = !!on; }
 
 export function startProxy(port) {
   if (state.server) return state.server;

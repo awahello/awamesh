@@ -1470,6 +1470,9 @@ async function viewSites(main) {
       <label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer">
         <input type="checkbox" id="pxRewrite" ${d.rewriteInternal ? "checked" : ""}> 改写内网绝对地址（默认关）
       </label>
+      <label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer" title="关掉后把 Host 换成源站地址（0.38.x 的老行为），用于排查模板按 Host 分支的问题">
+        <input type="checkbox" id="pxKeepHost" ${d.keepHost !== false ? "checked" : ""}> 保留原始 Host
+      </label>
     </div>
 
     <div class="card" style="margin-bottom:12px">
@@ -1624,6 +1627,12 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
   const pxHs = main.querySelector("#pxHttps");
   if (pxHs) pxHs.onchange = async () => {
     try { await api("/api/proxy/force-https", { method: "POST", body: JSON.stringify({ enabled: pxHs.checked }) }); toast(pxHs.checked ? "已开启纠正" : "已关闭纠正"); }
+    catch (e) { toast(e.message, true); }
+  };
+
+  const pxKh = main.querySelector("#pxKeepHost");
+  if (pxKh) pxKh.onchange = async () => {
+    try { await api("/api/proxy/keep-host", { method: "POST", body: JSON.stringify({ enabled: pxKh.checked }) }); toast(pxKh.checked ? "已保留原始 Host" : "已改为源站 Host（老行为）"); }
     catch (e) { toast(e.message, true); }
   };
 
