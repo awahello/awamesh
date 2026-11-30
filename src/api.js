@@ -2249,6 +2249,24 @@ export async function api(req, res, url, body) {
     return { ...out, port, hostname: row.hostname, verdict };
   }
 
+
+  // 把某个站点的 DNS 重新指到隧道（修 1002 / 记录冲突时用）
+  if (seg[0] === "sites" && seg[2] === "repair-dns" && method === "POST") {
+    const row = db.prepare("SELECT * FROM sites WHERE id = ?").get(seg[1]);
+    if (!row) throw new Error("不存在");
+    if (row.expose !== "tunnel") throw new Error("这个站点是直连模式，不需要 tunnel CNAME");
+    const acc = cfAccount();
+    if (!acc) throw new Error("先填 Cloudflare Account ID");
+    const t = db.prepare("SELECT * FROM tunnels WHERE hostname = ?").get(row.hostname);
+    const m = t && /^cf_([0-9a-f-]{36})_/.exec(t.id);
+    if (!m) throw new Error("找不到这个域名对应的隧道记录，先重建站点");
+    const zone = await zoneFor(row.hostname);
+    if (!zone) throw new Error("找不到 zone");
+    const rec = await pointDns(zone, row.hostname, m[1]);
+    addEvent("site", `${row.hostname} 的 DNS 已重新指向隧道`);
+    return { ok: true, zone: zone.name, record: { type: rec?.type, content: rec?.content, proxied: rec?.proxied } };
+  }
+
   if (url.pathname === "/api/sites/probe" && method === "POST") {
     return probeSites();
   }

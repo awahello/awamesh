@@ -1531,6 +1531,7 @@ async function viewSites(main) {
                  <span class="dim mono" style="font-size:11px">http://${esc(s0.hostname)}${(!s0.expose_port || s0.expose_port === 80) ? "" : ":" + esc(String(s0.expose_port))}</span>`}
             <span class="dim" style="font-size:11px">${(s0.targets || []).length} 个源站</span>
             <span style="flex:1"></span>
+            ${s0.expose === "tunnel" ? `<button class="btn sm" data-fixdns="${esc(s0.id)}" title="把 DNS 重新指向隧道（修 1002）">修 DNS</button>` : ""}
             <button class="btn sm" data-selftest="${esc(s0.id)}">自测</button>
             <button class="btn sm danger" data-del="${esc(s0.id)}">删除</button>
           </div>
@@ -1565,6 +1566,12 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
       </p>
     </div>`;
 
+  main.querySelectorAll("[data-fixdns]").forEach(b => {
+    b.onclick = async () => {
+      try { const r = await api(`/api/sites/${encodeURIComponent(b.dataset.fixdns)}/repair-dns`, { method: "POST", body: "{}" }); toast(`已改为 CNAME → ${r.record.content}（代理开启）`); }
+      catch (e) { toast(e.message, true); }
+    };
+  });
   main.querySelectorAll("[data-selftest]").forEach(b => {
     b.onclick = async () => {
       try {

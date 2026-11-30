@@ -196,10 +196,16 @@ export async function zoneFor(hostname) {
 export async function pointDns(zone, hostname, tunnelId) {
   const target = `${tunnelId}.cfargotunnel.com`;
   const body = JSON.stringify({ type: "CNAME", name: hostname, content: target, proxied: true, ttl: 1 });
-  const existing = await cf(`/zones/${zone.id}/dns_records?name=${hostname}`).catch(() => []);
-  if (existing && existing[0]) {
-    return cf(`/zones/${zone.id}/dns_records/${existing[0].id}`, { method: "PATCH", body });
+  const existing = (await cf(`/zones/${zone.id}/dns_records?name=${hostname}`).catch(() => [])) || [];
+  // 关键：A 记录不能直接 PATCH 成 CNAME（CF 会拒），必须先删掉所有冲突记录再新建。
+  // 之前只 PATCH，导致「原来有 A 的域名」永远切不到隧道，浏览器报 1002。
+  for (const r of existing) {
+    if (r.type !== "CNAME" || !String(r.content || "").includes("cfargotunnel.com")) {
+      await cf(`/zones/${zone.id}/dns_records/${r.id}`, { method: "DELETE" }).catch(() => {});
+    }
   }
+  const keep = existing.find(r => r.type === "CNAME" && String(r.content || "").includes("cfargotunnel.com"));
+  if (keep) return cf(`/zones/${zone.id}/dns_records/${keep.id}`, { method: "PATCH", body });
   return cf(`/zones/${zone.id}/dns_records`, { method: "POST", body });
 }
 
