@@ -67,7 +67,11 @@ for (const s of sites) {
 
     let jsOk = 0, jsTotal = 0, miss = "";
     for (const r of refs) {
-      const u = r.startsWith("http") ? r : base + (r.startsWith("/") ? r : "/" + r);
+      // 注意 //host/path 是协议相对地址，不能拼在 base 后面（否则变成 base//host/path → 404）
+      let u;
+      if (/^https?:/i.test(r)) u = r;
+      else if (r.startsWith("//")) u = new URL(base).protocol + r;
+      else u = base + (r.startsWith("/") ? r : "/" + r);
       const res = await req(u, host);
       if (/\.js$/i.test(r)) jsTotal++;
       if (res.ok) jsOk++;
