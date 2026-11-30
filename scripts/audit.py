@@ -43,7 +43,8 @@ defined = set(re.findall(r'function\s+([A-Za-z_$][\w$]*)\s*\(', app))
 used = set(re.findall(r'\b(open[A-Z]\w*)\s*\(', app))
 print("未定义 open*:", sorted(used - defined) or "无")
 
-ids = re.findall(r'id="([a-zA-Z][\w-]*)"', app)
+# 只认真实的 id 属性：排除 data-id / data-sid 这类（前缀是 - 或字母）
+ids = re.findall(r'(?<![\w-])id="([a-zA-Z][\w-]*)"', app)
 dups = sorted({i for i in ids if ids.count(i) > 1})
 print("重复 id:", dups or "无")
 
