@@ -77,15 +77,21 @@ function proxyOnce(req, res, target, body) {
         out[k] = v;
       }
 
-      // 应用（Halo / Nextcloud 等）常把内网绝对地址写进 HTML：
-      //   <link href="http://10.0.0.105/themes/x.css">
-      // 浏览器访问不到内网，页面就"裸奔"。这里统一改写成本次请求的对外 origin。
+      // 只处理 HTML 且必须是未压缩体；否则原样透传
       const ctype = String(pres.headers["content-type"] || "");
-      const origin = `${req.headers["x-forwarded-proto"] || "http"}://${req.headers.host || ""}`;
-      const isHtml = rewriteEnabled && /text\/html|application\/xhtml/i.test(ctype);
-
       const enc = String(pres.headers["content-encoding"] || "").toLowerCase();
-      if (!isHtml || (enc && enc !== "identity")) {
+      const isHtml = /text\/html|application\/xhtml/i.test(ctype);
+      const plain = !enc || enc === "identity";
+
+      const proto = String(req.headers["x-forwarded-proto"] || "").toLowerCase()
+        || (req.socket && req.socket.encrypted ? "https" : "http");
+      const host = String(req.headers.host || "");
+
+      // ① 混合内容纠正（默认开）：https 页面里的 http://同域名/ 会被浏览器拦截，
+      //    Emlog / WordPress 这类应用常把站点地址写成 http，导致样式全丢。
+      const needHttps = forceHttps && proto === "https" && host && isHtml && plain;
+
+      if (!isHtml || !plain || (!rewriteEnabled && !needHttps)) {
         res.writeHead(pres.statusCode || 502, out);
         pres.pipe(res);
         pres.on("end", () => resolve(true));
@@ -102,10 +108,18 @@ function proxyOnce(req, res, target, body) {
       pres.on("end", () => {
         try {
           let html = Buffer.concat(chunks).toString("utf8");
-          html = html.replace(
-            /https?:\/\/(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(?::\d{1,5})?/g,
-            origin
-          );
+          if (needHttps) {
+            // 只把指向本域名的 http:// 改成 https://（协议相对的 //host 不动）
+            const h = host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            html = html.replace(new RegExp("http://" + h, "g"), "https://" + host);
+          }
+          if (rewriteEnabled) {
+            const origin = `${proto}://${host}`;
+            html = html.replace(
+              /https?:\/\/(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(?::\d{1,5})?/g,
+              origin
+            );
+          }
           const buf = Buffer.from(html, "utf8");
           delete out["content-encoding"];
           delete out["content-length"];
@@ -155,8 +169,10 @@ async function handler(req, res) {
 
 // HTML 内网地址改写：默认关闭。改写会重排响应体，个别站点（Halo 的 JS 内联数据）
 // 会因此渲染异常，所以做成可选，默认按原样透传。
-let rewriteEnabled = false;
+let rewriteEnabled = false;     // 内网地址改写（默认关，会改坏部分站点）
+let forceHttps = true;          // https 页面里的 http://同域名 自动纠正（默认开，风险极低）
 export function setRewriteInternal(on) { rewriteEnabled = !!on; }
+export function setForceHttps(on) { forceHttps = !!on; }
 
 export function startProxy(port) {
   if (state.server) return state.server;

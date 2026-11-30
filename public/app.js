@@ -1465,7 +1465,10 @@ async function viewSites(main) {
       <span class="dim" style="font-size:11px">当前 <span class="mono">${esc(String(d.port || 8080))}</span>（compose 里要同步映射）</span>
       <span style="flex:1"></span>
       <label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer">
-        <input type="checkbox" id="pxRewrite" ${d.rewriteInternal ? "checked" : ""}> 改写 HTML 内网地址（默认关）
+        <input type="checkbox" id="pxHttps" ${d.forceHttps !== false ? "checked" : ""}> 纠正 http→https 资源（推荐开）
+      </label>
+      <label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer">
+        <input type="checkbox" id="pxRewrite" ${d.rewriteInternal ? "checked" : ""}> 改写内网绝对地址（默认关）
       </label>
     </div>
 
@@ -1617,6 +1620,12 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
       } catch (e) { toast(e.message, true); }
     };
   });
+
+  const pxHs = main.querySelector("#pxHttps");
+  if (pxHs) pxHs.onchange = async () => {
+    try { await api("/api/proxy/force-https", { method: "POST", body: JSON.stringify({ enabled: pxHs.checked }) }); toast(pxHs.checked ? "已开启纠正" : "已关闭纠正"); }
+    catch (e) { toast(e.message, true); }
+  };
 
   const pxRw = main.querySelector("#pxRewrite");
   if (pxRw) pxRw.onchange = async () => {

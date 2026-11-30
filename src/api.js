@@ -9,7 +9,7 @@ import { wg, isManaged } from "./wgsrv.js";
 import { hostInCidr, clientConfig as clientConfigText } from "./wg.js";
 import { secretSetting, saveSecretSetting, seal, open as unseal } from "./secrets.js";
 import { startConnector, connectorStatus } from "./connector.js";
-import { listSites, probeSites, proxyStatus, parseTargets, startProxy, stopProxy, setRewriteInternal } from "./proxy.js";
+import { listSites, probeSites, proxyStatus, parseTargets, startProxy, stopProxy, setRewriteInternal, setForceHttps } from "./proxy.js";
 import { startFrps, stopFrps, frpsStatus, frpcTemplate } from "./frps.js";
 import { startFrpc, stopFrpc, frpcStatus, startTailscaled, stopTailscaled, tailscaleStatus, tailscaleUp } from "./outbound.js";
 
@@ -2059,6 +2059,16 @@ export async function api(req, res, url, body) {
     return { ok: true, enabled: on };
   }
 
+
+  // https 页面里的 http://同域名 自动纠正（默认开）
+  if (url.pathname === "/api/proxy/force-https" && method === "POST") {
+    const on = !!body?.enabled;
+    setting("force_https", on ? "1" : "0");
+    setForceHttps(on);
+    addEvent("settings", `混合内容纠正已${on ? "开启" : "关闭"}`);
+    return { ok: true, enabled: on };
+  }
+
   if (url.pathname === "/api/subnets" && method === "GET") {
     return { subnets: effectiveSubnets() };
   }
@@ -2098,7 +2108,7 @@ export async function api(req, res, url, body) {
   }
 
   if (url.pathname === "/api/sites" && method === "GET") {
-    return { ...proxyStatus(), rewriteInternal: setting("rewrite_internal") === "1", sites: listSites() };
+    return { ...proxyStatus(), rewriteInternal: setting("rewrite_internal") === "1", forceHttps: setting("force_https") !== "0", sites: listSites() };
   }
 
   if (url.pathname === "/api/sites" && method === "POST") {

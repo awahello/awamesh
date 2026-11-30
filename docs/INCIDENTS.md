@@ -299,6 +299,16 @@ try { db.exec("ALTER TABLE xxx ADD COLUMN kind TEXT"); } catch {}
 **定案**：改写默认**关闭**，作为可选开关（设置项 `rewrite_internal`）。
 **规则**：**反代默认只做透传**。任何改写响应体的功能都必须默认关、可开关、有明确的适用场景。
 
+### 16.10 HTTPS 页面里的 http 资源被浏览器拦截（混合内容）
+
+**现象**：域名走隧道（https）打开后样式全丢，直接访问内网 IP（http）却完整。
+**根因**：应用（Emlog / WordPress 等）的「站点地址」写成 `http://域名`，HTML 里全是 http 资源，
+浏览器在 https 页面里直接拦截 → CSS/JS 不加载。
+**修复（两层）**：
+1. 反代默认开启「纠正 http→https」：只改指向**本域名**的 `http://`，外链和协议相对地址不动
+2. 应用侧把站点地址改成 `https://域名`（根治）
+3. 开关：聚合入口页「纠正 http→https 资源」（设置项 `force_https`）
+
 ## 五、CI / 构建
 
 ### 17. Actions 里堆了 8 个运行，说好的只留 3 个

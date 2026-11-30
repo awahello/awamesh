@@ -111,6 +111,10 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 25：https 页面里的 http://同域名 必须被纠正（0.39.6）----
+  const px2 = fs.readFileSync("src/proxy.js", "utf8");
+  ok("混合内容纠正默认开启", /let forceHttps = true/.test(px2));
+
   // ---- 回归 24：改写 HTML 时必须避开压缩体（0.39.4 的乱码）----
   ok("向上游要 identity 编码", /accept-encoding"\]\s*=\s*"identity"/.test(fs.readFileSync("src/proxy.js", "utf8")));
 
