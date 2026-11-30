@@ -1545,6 +1545,7 @@ async function viewSites(main) {
             <span class="dim" style="font-size:11px">${(s0.targets || []).length} 个源站</span>
             <span style="flex:1"></span>
             ${s0.expose === "tunnel" ? `<button class="btn sm" data-fixdns="${esc(s0.id)}" title="把 DNS 重新指向隧道（修 1002）">修 DNS</button>` : ""}
+            ${s0.expose === "tunnel" ? `<button class="btn sm ${s0.passthrough ? "primary" : ""}" data-pass="${esc(s0.id)}" title="隧道直接指向源站（和发布服务同一条链路）">${s0.passthrough ? "直通中" : "直通源站"}</button>` : ""}
             <button class="btn sm" data-selftest="${esc(s0.id)}">自测</button>
             <button class="btn sm danger" data-del="${esc(s0.id)}">删除</button>
           </div>
@@ -1610,6 +1611,18 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
         toast(sel.value === "standby" ? "已切换为主备（只用主源站，主挂了才用备）" : "已切换为负载均衡（多台必须内容一致）");
         renderView();
       } catch (e) { toast(e.message, true); renderView(); }
+    };
+  });
+
+  main.querySelectorAll("[data-pass]").forEach(b => {
+    b.onclick = async () => {
+      const site = (d.sites || []).find(x => x.id === b.dataset.pass);
+      const on = !(site && site.passthrough);
+      try {
+        const r = await api(`/api/sites/${encodeURIComponent(b.dataset.pass)}/passthrough`, { method: "POST", body: JSON.stringify({ enabled: on }) });
+        toast(on ? `已直通到 ${r.backend}` : "已改回经本地反代");
+        renderView();
+      } catch (e) { toast(e.message, true); }
     };
   });
 

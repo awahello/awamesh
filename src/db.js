@@ -308,6 +308,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS sites (
   expose_port INTEGER,
   created_at INTEGER
 )`);
+// 直通模式：隧道直接指向源站，不经过本地反代（和"发布服务"完全一致的链路）
+try { db.exec("ALTER TABLE sites ADD COLUMN passthrough INTEGER DEFAULT 0"); } catch {}
 // 上游 Host：应用按域名判断模板时，用这个域名去取页面（返回的地址会再换回访问域名）
 try { db.exec("ALTER TABLE sites ADD COLUMN upstream_host TEXT"); } catch {}
 // 老库补列（0.34.3 加的）

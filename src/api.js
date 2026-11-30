@@ -945,7 +945,7 @@ export async function reconcileTunnelBackends() {
   const acc = cfAccount();
   if (!acc) return { ok: false, reason: "没填 Account ID" };
   const want = `http://127.0.0.1:${proxyPort()}`;
-  const rows = db.prepare("SELECT * FROM sites WHERE expose = 'tunnel'").all();
+  const rows = db.prepare("SELECT * FROM sites WHERE expose = 'tunnel' AND IFNULL(passthrough,0) = 0").all();
   let fixed = 0;
   for (const s of rows) {
     const t = db.prepare("SELECT * FROM tunnels WHERE hostname = ?").get(s.hostname);
@@ -2150,6 +2150,9 @@ export async function api(req, res, url, body) {
     db.prepare("INSERT INTO sites(id,hostname,targets,mode,note,created_at,expose,expose_port,upstream_host) VALUES(?,?,?,?,?,?,?,?,?)")
       .run(id, hostname, JSON.stringify(norm), body?.mode === "standby" ? "standby" : "lb",
            String(body?.note || "").slice(0, 120), now(), expose, exposePort, String(body?.upstreamHost || "").trim() || null);
+    if (body?.passthrough !== undefined) {
+      db.prepare("UPDATE sites SET passthrough = ? WHERE id = ?").run(body.passthrough ? 1 : 0, id);
+    }
     addEvent("site", `新增聚合入口 ${hostname} → ${norm.length} 个源站`);
     syncExposePortsFile();
     const auto = await syncAutoGateways().catch(() => null);
@@ -2279,6 +2282,9 @@ export async function api(req, res, url, body) {
         const n = normalizeTarget(m[2]);
         return m[1] + n.host + m[3];
       });
+    if (body?.passthrough !== undefined) {
+      db.prepare("UPDATE sites SET passthrough = ? WHERE id = ?").run(body.passthrough ? 1 : 0, seg[1]);
+    }
     const uh = body?.upstreamHost !== undefined ? String(body.upstreamHost || "").trim() : (row.upstream_host || "");
     db.prepare("UPDATE sites SET targets = ?, mode = ?, upstream_host = ? WHERE id = ?")
       .run(JSON.stringify(targets), body?.mode === "standby" ? "standby" : row.mode, uh || null, seg[1]);
@@ -2361,6 +2367,31 @@ export async function api(req, res, url, body) {
     const rec = await pointDns(zone, row.hostname, m[1]);
     addEvent("site", `${row.hostname} 的 DNS 已重新指向隧道`);
     return { ok: true, zone: zone.name, record: { type: rec?.type, content: rec?.content, proxied: rec?.proxied } };
+  }
+
+
+  // 直通模式：隧道直接指向源站（和"发布服务"同一条链路），不经本地反代
+  if (seg[0] === "sites" && seg[2] === "passthrough" && method === "POST") {
+    const row = db.prepare("SELECT * FROM sites WHERE id = ?").get(seg[1]);
+    if (!row) throw new Error("不存在");
+    if (row.expose !== "tunnel") throw new Error("只有隧道站点需要直通");
+    const on = !!body?.enabled;
+    db.prepare("UPDATE sites SET passthrough = ? WHERE id = ?").run(on ? 1 : 0, row.id);
+
+    const acc = cfAccount();
+    if (!acc) throw new Error("先填 Cloudflare Account ID");
+    const t = db.prepare("SELECT * FROM tunnels WHERE hostname = ?").get(row.hostname);
+    const m = t && /^cf_([0-9a-f-]{36})_/.exec(t.id);
+    if (!m) throw new Error("找不到这个域名的隧道记录");
+
+    const first = (JSON.parse(row.targets || "[]"))[0] || "";
+    const backend = on
+      ? (first.startsWith("http") ? first : `http://${first}`)
+      : `http://127.0.0.1:${proxyPort()}`;
+    await publishIngress(acc, m[1], row.hostname, [backend]);
+    db.prepare("UPDATE tunnels SET backend = ? WHERE hostname = ?").run(backend, row.hostname);
+    addEvent("site", `${row.hostname} ${on ? "改为直通源站" : "改回经本地反代"}：${backend}`);
+    return { ok: true, enabled: on, backend };
   }
 
   if (url.pathname === "/api/sites/probe" && method === "POST") {
