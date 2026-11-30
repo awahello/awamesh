@@ -1175,7 +1175,8 @@ server.listen(cfg.port, cfg.host, () => {
         setting("proxy_port", String(picked));
       }
       pport = picked;
-      const { setRewriteInternal, setForceHttps, setKeepHost } = await import("./proxy.js");
+      const { setRewriteInternal, setForceHttps, setKeepHost, setCompatMode } = await import("./proxy.js");
+      setCompatMode(setting("compat_mode") === "1");
       setRewriteInternal(setting("rewrite_internal") !== "0");
       setForceHttps(setting("force_https") !== "0");
       setKeepHost(setting("keep_host") === "1");

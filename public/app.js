@@ -1470,8 +1470,8 @@ async function viewSites(main) {
       <label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer">
         <input type="checkbox" id="pxRewrite" ${d.rewriteInternal ? "checked" : ""}> 改写内网绝对地址（默认关）
       </label>
-      <label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer" title="关掉后把 Host 换成源站地址（0.38.x 的老行为），用于排查模板按 Host 分支的问题">
-        <input type="checkbox" id="pxKeepHost" ${d.keepHost !== false ? "checked" : ""}> 保留原始 Host
+      <label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer" title="完全按 0.38.x 的方式透传，用于对比是不是反代改坏的">
+        <input type="checkbox" id="pxCompat" ${d.compatMode ? "checked" : ""}> 兼容模式（纯透传，不做任何改写）
       </label>
     </div>
 
@@ -1630,9 +1630,9 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
     catch (e) { toast(e.message, true); }
   };
 
-  const pxKh = main.querySelector("#pxKeepHost");
-  if (pxKh) pxKh.onchange = async () => {
-    try { await api("/api/proxy/keep-host", { method: "POST", body: JSON.stringify({ enabled: pxKh.checked }) }); toast(pxKh.checked ? "已保留原始 Host" : "已改为源站 Host（老行为）"); }
+  const pxCm = main.querySelector("#pxCompat");
+  if (pxCm) pxCm.onchange = async () => {
+    try { await api("/api/proxy/compat", { method: "POST", body: JSON.stringify({ enabled: pxCm.checked }) }); toast(pxCm.checked ? "兼容模式已开：完全透传" : "兼容模式已关：启用资源改写"); }
     catch (e) { toast(e.message, true); }
   };
 

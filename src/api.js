@@ -9,7 +9,7 @@ import { wg, isManaged } from "./wgsrv.js";
 import { hostInCidr, clientConfig as clientConfigText } from "./wg.js";
 import { secretSetting, saveSecretSetting, seal, open as unseal } from "./secrets.js";
 import { startConnector, connectorStatus } from "./connector.js";
-import { listSites, probeSites, proxyStatus, parseTargets, startProxy, stopProxy, setRewriteInternal, setForceHttps, setKeepHost } from "./proxy.js";
+import { listSites, probeSites, proxyStatus, parseTargets, startProxy, stopProxy, setRewriteInternal, setForceHttps, setKeepHost, setCompatMode } from "./proxy.js";
 import { startFrps, stopFrps, frpsStatus, frpcTemplate } from "./frps.js";
 import { startFrpc, stopFrpc, frpcStatus, startTailscaled, stopTailscaled, tailscaleStatus, tailscaleUp } from "./outbound.js";
 
@@ -2079,6 +2079,16 @@ export async function api(req, res, url, body) {
     return { ok: true, enabled: on };
   }
 
+
+  // 兼容模式：完全按 0.38.x 的方式透传（用于对比"是不是反代改坏的"）
+  if (url.pathname === "/api/proxy/compat" && method === "POST") {
+    const on = !!body?.enabled;
+    setting("compat_mode", on ? "1" : "0");
+    setCompatMode(on);
+    addEvent("settings", `兼容模式已${on ? "开启" : "关闭"}`);
+    return { ok: true, enabled: on };
+  }
+
   if (url.pathname === "/api/subnets" && method === "GET") {
     return { subnets: effectiveSubnets() };
   }
@@ -2118,7 +2128,7 @@ export async function api(req, res, url, body) {
   }
 
   if (url.pathname === "/api/sites" && method === "GET") {
-    return { ...proxyStatus(), rewriteInternal: setting("rewrite_internal") === "1", forceHttps: setting("force_https") !== "0", keepHost: setting("keep_host") !== "0", sites: listSites() };
+    return { ...proxyStatus(), rewriteInternal: setting("rewrite_internal") === "1", forceHttps: setting("force_https") !== "0", keepHost: setting("keep_host") === "1", compatMode: setting("compat_mode") === "1", sites: listSites() };
   }
 
   if (url.pathname === "/api/sites" && method === "POST") {

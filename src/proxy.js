@@ -59,7 +59,7 @@ function proxyOnce(req, res, target, body, opts = {}) {
     headers["x-forwarded-proto"] = req.headers["x-forwarded-proto"] || "http";
     headers["x-forwarded-for"] = (req.socket && req.socket.remoteAddress) || "";
     // 不向上游要压缩：我们要改写 HTML，压缩流没法按文本处理（0.39.3 的乱码就是它）
-    headers["accept-encoding"] = "identity";
+    if (!compatMode) headers["accept-encoding"] = "identity";
     if (body && body.length) headers["content-length"] = String(body.length);
 
     const basePath = u.pathname === "/" ? "" : u.pathname.replace(/\/$/, "");
@@ -97,9 +97,9 @@ function proxyOnce(req, res, target, body, opts = {}) {
 
       // ① 混合内容纠正（默认开）：https 页面里的 http://同域名/ 会被浏览器拦截，
       //    Emlog / WordPress 这类应用常把站点地址写成 http，导致样式全丢。
-      const needHttps = forceHttps && (proto === "https" || opts.httpsAssets) && host && isHtml && plain;
+      const needHttps = !compatMode && forceHttps && (proto === "https" || opts.httpsAssets) && host && isHtml && plain;
 
-      if (!isHtml || !plain || (!rewriteEnabled && !needHttps)) {
+      if (compatMode || !isHtml || !plain || (!rewriteEnabled && !needHttps)) {
         res.writeHead(pres.statusCode || 502, out);
         pres.pipe(res);
         pres.on("end", () => resolve(true));
@@ -127,7 +127,7 @@ function proxyOnce(req, res, target, body, opts = {}) {
             const cssRe = new RegExp(`url\\((["\']?)http://${h}`, "gi");
             html = html.replace(cssRe, "url($1https://" + host);
           }
-          if (rewriteEnabled) {
+          if (rewriteEnabled && !compatMode) {
             // 只改属性值里的内网地址，绝不碰 <script> 里的普通字符串
             const origin = `${proto}://${host}`;
             const priv = "(?:10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(?:1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3}|192\\.168\\.\\d{1,3}\\.\\d{1,3})(?::\\d{1,5})?";
@@ -204,10 +204,12 @@ async function handler(req, res) {
 // 会因此渲染异常，所以做成可选，默认按原样透传。
 let rewriteEnabled = true;      // 内网地址改写（只改属性值，默认开）
 let forceHttps = true;          // https 页面里的 http://同域名 自动纠正（默认开，风险极低）
+let compatMode = false;         // 兼容模式：完全恢复 0.38.x 的透传行为（不改响应体、不动编码）
 let keepHost = false;           // 默认把 Host 换成源站地址：Emlog 等按 Host 判断是否"本站"，不换会掉模板
 export function setRewriteInternal(on) { rewriteEnabled = !!on; }
 export function setForceHttps(on) { forceHttps = !!on; }
 export function setKeepHost(on) { keepHost = !!on; }
+export function setCompatMode(on) { compatMode = !!on; }
 
 export function startProxy(port) {
   if (state.server) return state.server;
