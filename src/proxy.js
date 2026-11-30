@@ -62,14 +62,17 @@ function proxyOnce(req, res, target, body) {
     if (body && body.length) headers["content-length"] = String(body.length);
 
     const basePath = u.pathname === "/" ? "" : u.pathname.replace(/\/$/, "");
+    const isTls = u.protocol === "https:";
     const preq = lib.request({
       protocol: u.protocol,
       hostname: u.hostname,
-      port: u.port || (u.protocol === "https:" ? 443 : 80),
+      port: u.port || (isTls ? 443 : 80),
       path: basePath + req.url,
       method: req.method,
       headers,
       timeout: 20000,
+      // 内网源站常用自签证书，强制校验会直接 ECONNRESET；这里只对源站放开校验
+      ...(isTls ? { rejectUnauthorized: false, servername: u.hostname } : {}),
     }, (pres) => {
       const out = {};
       for (const [k, v] of Object.entries(pres.headers)) {
@@ -142,6 +145,16 @@ function proxyOnce(req, res, target, body) {
   });
 }
 
+/** http 连不上时，同主机再试 https:443（源站只开了 HTTPS 的情况很常见） */
+function alternateTarget(target) {
+  try {
+    const u = new URL(target.startsWith("http") ? target : `http://${target}`);
+    if (u.protocol !== "http:") return "";
+    if (u.port && u.port !== "80") return "";
+    return `https://${u.hostname}${u.pathname === "/" ? "" : u.pathname}`;
+  } catch { return ""; }
+}
+
 async function handler(req, res) {
   const host = String(req.headers.host || "").split(":")[0].toLowerCase();
   const sites = listSites();
@@ -159,8 +172,14 @@ async function handler(req, res) {
   for (let i = 0; i < Math.min(2, site.targets.length); i++) {
     const t = pickTarget(site);
     if (!t) break;
-    const ok = await proxyOnce(req, res, t, body);
-    if (ok) return;
+    if (await proxyOnce(req, res, t, body)) return;
+
+    // 协议自适应：http 不通就试 https
+    const alt = alternateTarget(t);
+    if (alt && (await proxyOnce(req, res, alt, body))) {
+      state.health.set(`${site.id}|${t}`, true);
+      return;
+    }
     state.health.set(`${site.id}|${t}`, false);
   }
   res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
