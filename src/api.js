@@ -1,8 +1,9 @@
 import { cfg } from "./config.js";
 import { db, now, setting, listRelays, listTunnels, listEvents, addEvent } from "./db.js";
 import { backend } from "./backends/index.js";
-import { cfApi as cf, cfEnabled, cfToken, setCfToken, cfAccount, setCfAccount, listAccounts, pingAccount, listTunnels as cfListTunnels, toRows, ensureTunnel, pickTunnel, listTunnelsRaw, publishIngress, zoneFor, pointDns, ensureDnsFor, deleteDnsFor, tunnelToken, listZones } from "./cloudflare.js";
+import { cfApi as cf, cfEnabled, cfToken, setCfToken, cfAccount, setCfAccount, listAccounts, pingAccount, listTunnels as cfListTunnels, toRows, ensureTunnel, pickTunnel, listTunnelsRaw, publishIngress, zoneFor, pointDns, ensureDnsFor, deleteDnsFor, removeIngress, tunnelToken, listZones } from "./cloudflare.js";
 import crypto from "node:crypto";
+import http from "node:http";
 import fs from "node:fs";
 import { wg, isManaged } from "./wgsrv.js";
 import { hostInCidr, clientConfig as clientConfigText } from "./wg.js";
@@ -2207,13 +2208,45 @@ export async function api(req, res, url, body) {
     try {
       const t = db.prepare("SELECT * FROM tunnels WHERE hostname = ?").get(row.hostname);
       if (t) {
+        // 真正把规则从 Cloudflare 隧道里摘掉，别只删本地记录
+        let ing = { ok: false, reason: "未尝试" };
+        try {
+          const acc = cfAccount();
+          const m = /^cf_([0-9a-f-]{36})_/.exec(t.id);
+          if (acc && m) ing = await removeIngress(acc, m[1], row.hostname);
+        } catch (e) { ing = { ok: false, reason: e.message }; }
         db.prepare("DELETE FROM tunnels WHERE hostname = ?").run(row.hostname);
-        tunnel = { ok: true };
+        tunnel = ing;
+        if (ing.ok && ing.removed) addEvent("site", `已从隧道移除 ${row.hostname} 的规则`);
       }
     } catch { /* ignore */ }
 
     const auto = await syncAutoGateways().catch(() => null);
     return { ok: true, auto, dns, tunnel };
+  }
+
+
+  // 自测：在容器内按 Host 头请求本地反代，判断「打不开」是反代还是端口映射/证书
+  if (seg[0] === "sites" && seg[2] === "selftest" && method === "POST") {
+    const row = db.prepare("SELECT * FROM sites WHERE id = ?").get(seg[1]);
+    if (!row) throw new Error("不存在");
+    const port = Number(setting("proxy_port") || cfg.proxyPort || 8080);
+    const t0 = Date.now();
+    const out = await new Promise((resolve) => {
+      const req2 = http.request({ host: "127.0.0.1", port, path: "/", method: "GET", timeout: 5000,
+        headers: { Host: row.hostname, "User-Agent": "awamesh-selftest" } }, (r2) => {
+        let len = 0;
+        r2.on("data", (c) => { len += c.length; });
+        r2.on("end", () => resolve({ ok: r2.statusCode < 500, status: r2.statusCode, ms: Date.now() - t0, bytes: len }));
+      });
+      req2.on("timeout", () => { req2.destroy(); resolve({ ok: false, status: 0, ms: Date.now() - t0, why: "超时" }); });
+      req2.on("error", (e) => resolve({ ok: false, status: 0, ms: Date.now() - t0, why: e.message }));
+      req2.end();
+    });
+    const verdict = out.ok
+      ? `反代正常（HTTP ${out.status}，${out.ms}ms，${out.bytes} 字节）——外部打不开就是端口映射或安全组的问题`
+      : `反代本身失败：${out.why || "HTTP " + out.status}`;
+    return { ...out, port, hostname: row.hostname, verdict };
   }
 
   if (url.pathname === "/api/sites/probe" && method === "POST") {

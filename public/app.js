@@ -1531,6 +1531,7 @@ async function viewSites(main) {
                  <span class="dim mono" style="font-size:11px">http://${esc(s0.hostname)}${(!s0.expose_port || s0.expose_port === 80) ? "" : ":" + esc(String(s0.expose_port))}</span>`}
             <span class="dim" style="font-size:11px">${(s0.targets || []).length} 个源站</span>
             <span style="flex:1"></span>
+            <button class="btn sm" data-selftest="${esc(s0.id)}">自测</button>
             <button class="btn sm danger" data-del="${esc(s0.id)}">删除</button>
           </div>
           <div style="margin-top:8px;display:grid;gap:6px">
@@ -1563,6 +1564,15 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
         也可以把「发布服务」或 Cloudflare 隧道的源站直接填 <code>http://127.0.0.1:${d.port || 8080}</code>，由这里再分发。
       </p>
     </div>`;
+
+  main.querySelectorAll("[data-selftest]").forEach(b => {
+    b.onclick = async () => {
+      try {
+        const r = await api(`/api/sites/${encodeURIComponent(b.dataset.selftest)}/selftest`, { method: "POST", body: "{}" });
+        toast(r.verdict, !r.ok);
+      } catch (e) { toast(e.message, true); }
+    };
+  });
 
   const pxSave = main.querySelector("#pxPortSave");
   if (pxSave) pxSave.onclick = async () => {

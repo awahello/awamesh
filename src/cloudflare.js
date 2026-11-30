@@ -114,6 +114,27 @@ export async function publishIngress(accountId, tunnelId, hostname, backend) {
   return rules;
 }
 
+/** 从隧道里摘掉某个 hostname 的规则（删除聚合入口时联动） */
+export async function removeIngress(accountId, tunnelId, hostname) {
+  let ingress = [];
+  try {
+    const cur = await cf(`/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`);
+    ingress = (cur?.config?.ingress || []);
+  } catch { return { ok: false, reason: "读取隧道配置失败" }; }
+
+  const before = ingress.length;
+  const kept = ingress.filter(r => r.hostname !== hostname);
+  // 必须保留结尾的兜底规则，否则 CF 会拒
+  if (!kept.some(r => !r.hostname)) kept.push({ service: "http_status:404" });
+  if (kept.length === before) return { ok: true, removed: 0 };
+
+  await cf(`/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`, {
+    method: "PUT",
+    body: JSON.stringify({ config: { ingress: kept } }),
+  });
+  return { ok: true, removed: before - kept.length };
+}
+
 /** 列账户下的 zone（需要 Zone → Zone → Read） */
 
 /** 给聚合入口自动加 DNS：把 hostname 的 A 记录指向部署端公网 IP */
