@@ -36,6 +36,9 @@ export function pickTarget(site) {
   return list[i];
 }
 
+const HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+  "te", "trailer", "transfer-encoding", "upgrade"]);
+
 function proxyOnce(req, res, target, body) {
   return new Promise((resolve) => {
     let u;
@@ -43,21 +46,38 @@ function proxyOnce(req, res, target, body) {
     catch { return resolve(false); }
 
     const lib = u.protocol === "https:" ? https : http;
-    const headers = { ...req.headers, host: u.host };
-    delete headers["content-length"];
 
+    // 关键：保留原始 Host（很多应用按 Host 生成绝对地址/校验来源），
+    // 只额外补 X-Forwarded-*，不要把 Host 改成源站地址。
+    const headers = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (HOP.has(k.toLowerCase())) continue;
+      headers[k] = v;
+    }
+    headers["x-forwarded-host"] = req.headers.host || "";
+    headers["x-forwarded-proto"] = req.headers["x-forwarded-proto"] || "http";
+    headers["x-forwarded-for"] = (req.socket && req.socket.remoteAddress) || "";
+    if (body && body.length) headers["content-length"] = String(body.length);
+
+    const basePath = u.pathname === "/" ? "" : u.pathname.replace(/\/$/, "");
     const preq = lib.request({
       protocol: u.protocol,
       hostname: u.hostname,
       port: u.port || (u.protocol === "https:" ? 443 : 80),
-      path: (u.pathname === "/" ? "" : u.pathname.replace(/\/$/, "")) + req.url,
+      path: basePath + req.url,
       method: req.method,
       headers,
-      timeout: 15000,
+      timeout: 20000,
     }, (pres) => {
-      res.writeHead(pres.statusCode || 502, pres.headers);
+      const out = {};
+      for (const [k, v] of Object.entries(pres.headers)) {
+        if (HOP.has(k.toLowerCase())) continue;
+        out[k] = v;
+      }
+      res.writeHead(pres.statusCode || 502, out);
       pres.pipe(res);
-      resolve(true);
+      pres.on("end", () => resolve(true));
+      pres.on("error", () => resolve(true));
     });
 
     preq.on("timeout", () => { preq.destroy(); resolve(false); });
