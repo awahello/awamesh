@@ -111,6 +111,9 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 28：<script> 里的 http://本域名 也要改（BLOG_URL 之类）----
+  ok("改写脚本内字符串字面量的 URL", /litRe/.test(fs.readFileSync("src/proxy.js", "utf8")));
+
   // ---- 回归 27：三个开关的正确默认（0.40.0）----
   const px3 = fs.readFileSync("src/proxy.js", "utf8");
   ok("默认保留原始 Host（与发布服务一致，静态资源才不被路由成 404）", /let keepHost = true/.test(px3));

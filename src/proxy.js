@@ -123,6 +123,11 @@ function proxyOnce(req, res, target, body, opts = {}) {
             const h = host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
             const attrRe = new RegExp(`((?:href|src|action|poster|data-src|data-original|content)\\s*=\\s*["\'])http://${h}`, "gi");
             html = html.replace(attrRe, "$1https://" + host);
+            // 关键：<script> 里的字符串字面量（BLOG_URL / STATIC_PATH 之类）
+            //   BLOG_URL: 'http://域名/'  →  'https://域名/'
+            // 只改「引号 + http://本域名」的形式，不碰未加引号的文本
+            const litRe = new RegExp(`(["\'])http://${h}`, "gi");
+            html = html.replace(litRe, "$1https://" + host);
             // 再处理 CSS 里 url(http://host/...)
             const cssRe = new RegExp(`url\\((["\']?)http://${h}`, "gi");
             html = html.replace(cssRe, "url($1https://" + host);

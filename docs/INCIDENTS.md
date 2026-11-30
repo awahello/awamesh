@@ -328,6 +328,23 @@ try { db.exec("ALTER TABLE xxx ADD COLUMN kind TEXT"); } catch {}
 **关键**：两个改写都**只作用于 `href/src/action/poster/data-src/content` 属性和 CSS `url()`**，
 绝不碰 `<script>` 里的普通字符串 —— 否则会改坏前端逻辑（0.39.3 的教训）。
 
+### 16.13 主题 JS 里的 http 地址（BLOG_URL / STATIC_PATH）
+
+**现象**：页面只剩菜单，DevTools 无报错或只有零散 404。
+**根因**：主题在 `<script>` 里输出配置对象
+`BLOG_URL: 'http://域名/'`、`STATIC_PATH: 'http://域名/usr/themes/...'`。
+https 页面里这些是混合内容，浏览器拦截 → 主题 JS 初始化失败 → 布局塌掉。
+**修复**：改写规则必须覆盖 **属性值 + 带引号的字符串字面量**：
+```
+((href|src|action|poster|data-src|content)\s*=\s*["'])http://HOST  → $1https://HOST
+(["'])http://HOST                                                 → $1https://HOST
+url(["']?)http://HOST                                             → url($1https://HOST
+```
+外链域名与未加引号的文本一律不动。
+
+**对比方法（最快定位）**：拿一条"能正常显示"的通道（发布服务）和"不正常"的通道，
+各抓一份 HTML，把域名替换成占位符后 `diff` —— 差异往往就是答案。
+
 ## 五、CI / 构建
 
 ### 17. Actions 里堆了 8 个运行，说好的只留 3 个
