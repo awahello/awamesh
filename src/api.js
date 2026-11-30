@@ -2384,9 +2384,9 @@ export async function api(req, res, url, body) {
     const m = t && /^cf_([0-9a-f-]{36})_/.exec(t.id);
     if (!m) throw new Error("找不到这个域名的隧道记录");
 
-    const first = (JSON.parse(row.targets || "[]"))[0] || "";
+    // 直通 = 走 L4 透传（按 Host 选后端、字节原样转发），既保主备又不改内容
     const backend = on
-      ? (first.startsWith("http") ? first : `http://${first}`)
+      ? `http://127.0.0.1:${Number(setting("l4_port") || 18081)}`
       : `http://127.0.0.1:${proxyPort()}`;
     await publishIngress(acc, m[1], row.hostname, [backend]);
     db.prepare("UPDATE tunnels SET backend = ? WHERE hostname = ?").run(backend, row.hostname);

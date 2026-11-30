@@ -1545,7 +1545,7 @@ async function viewSites(main) {
             <span class="dim" style="font-size:11px">${(s0.targets || []).length} 个源站</span>
             <span style="flex:1"></span>
             ${s0.expose === "tunnel" ? `<button class="btn sm" data-fixdns="${esc(s0.id)}" title="把 DNS 重新指向隧道（修 1002）">修 DNS</button>` : ""}
-            ${s0.expose === "tunnel" ? `<button class="btn sm ${s0.passthrough ? "primary" : ""}" data-pass="${esc(s0.id)}" title="隧道直接指向源站（和发布服务同一条链路）">${s0.passthrough ? "直通中" : "直通源站"}</button>` : ""}
+            ${s0.expose === "tunnel" ? `<button class="btn sm ${s0.passthrough ? "primary" : ""}" data-pass="${esc(s0.id)}" title="走 L4 透传：按 Host 选后端、字节原样转发（保留主备/负载，且不改页面）">${s0.passthrough ? "直通中" : "直通源站"}</button>` : ""}
             <button class="btn sm" data-selftest="${esc(s0.id)}">自测</button>
             <button class="btn sm danger" data-del="${esc(s0.id)}">删除</button>
           </div>

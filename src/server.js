@@ -1181,6 +1181,13 @@ server.listen(cfg.port, cfg.host, () => {
       setForceHttps(setting("force_https") !== "0");
       setKeepHost(setting("keep_host") !== "0");
       startProxy(pport);
+
+      // L4 透传：隧道"直通"模式指向这里，按 Host 选后端、原样转发字节，
+      // 既能主备/负载，又不改任何内容（页面与直连源站完全一致）
+      const { startL4 } = await import("./l4proxy.js");
+      const l4port = Number(setting("l4_port") || 18081);
+      startL4(l4port);
+      log(`[l4] 透传反代监听 :${l4port}`);
       log(`[proxy] 聚合入口监听 :${pport}（面板「聚合入口」配置域名与源站）`);
     }
   })().catch((e) => log("[proxy] 启动失败：" + e.message));
