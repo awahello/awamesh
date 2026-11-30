@@ -9,7 +9,7 @@ import { wg, isManaged } from "./wgsrv.js";
 import { hostInCidr, clientConfig as clientConfigText } from "./wg.js";
 import { secretSetting, saveSecretSetting, seal, open as unseal } from "./secrets.js";
 import { startConnector, connectorStatus } from "./connector.js";
-import { listSites, probeSites, proxyStatus, parseTargets, startProxy, stopProxy } from "./proxy.js";
+import { listSites, probeSites, proxyStatus, parseTargets, startProxy, stopProxy, setRewriteInternal } from "./proxy.js";
 import { startFrps, stopFrps, frpsStatus, frpcTemplate } from "./frps.js";
 import { startFrpc, stopFrpc, frpcStatus, startTailscaled, stopTailscaled, tailscaleStatus, tailscaleUp } from "./outbound.js";
 
@@ -2049,6 +2049,16 @@ export async function api(req, res, url, body) {
     return { ok: true, port, healed: heal && heal.fixed ? heal.fixed : 0, backend: heal && heal.want };
   }
 
+
+  // 是否改写 HTML 里的内网绝对地址（默认关；开了个别站点可能渲染异常）
+  if (url.pathname === "/api/proxy/rewrite" && method === "POST") {
+    const on = !!body?.enabled;
+    setting("rewrite_internal", on ? "1" : "0");
+    setRewriteInternal(on);
+    addEvent("settings", `HTML 内网地址改写已${on ? "开启" : "关闭"}`);
+    return { ok: true, enabled: on };
+  }
+
   if (url.pathname === "/api/subnets" && method === "GET") {
     return { subnets: effectiveSubnets() };
   }
@@ -2088,7 +2098,7 @@ export async function api(req, res, url, body) {
   }
 
   if (url.pathname === "/api/sites" && method === "GET") {
-    return { ...proxyStatus(), sites: listSites() };
+    return { ...proxyStatus(), rewriteInternal: setting("rewrite_internal") === "1", sites: listSites() };
   }
 
   if (url.pathname === "/api/sites" && method === "POST") {

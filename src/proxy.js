@@ -82,7 +82,7 @@ function proxyOnce(req, res, target, body) {
       // 浏览器访问不到内网，页面就"裸奔"。这里统一改写成本次请求的对外 origin。
       const ctype = String(pres.headers["content-type"] || "");
       const origin = `${req.headers["x-forwarded-proto"] || "http"}://${req.headers.host || ""}`;
-      const isHtml = /text\/html|application\/xhtml/i.test(ctype);
+      const isHtml = rewriteEnabled && /text\/html|application\/xhtml/i.test(ctype);
 
       const enc = String(pres.headers["content-encoding"] || "").toLowerCase();
       if (!isHtml || (enc && enc !== "identity")) {
@@ -152,6 +152,11 @@ async function handler(req, res) {
   res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
   res.end(`awamesh 聚合入口：${site.hostname} 的所有源站都不可达\n`);
 }
+
+// HTML 内网地址改写：默认关闭。改写会重排响应体，个别站点（Halo 的 JS 内联数据）
+// 会因此渲染异常，所以做成可选，默认按原样透传。
+let rewriteEnabled = false;
+export function setRewriteInternal(on) { rewriteEnabled = !!on; }
 
 export function startProxy(port) {
   if (state.server) return state.server;

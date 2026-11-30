@@ -1175,6 +1175,8 @@ server.listen(cfg.port, cfg.host, () => {
         setting("proxy_port", String(picked));
       }
       pport = picked;
+      const { setRewriteInternal } = await import("./proxy.js");
+      setRewriteInternal(setting("rewrite_internal") === "1");
       startProxy(pport);
       log(`[proxy] 聚合入口监听 :${pport}（面板「聚合入口」配置域名与源站）`);
     }

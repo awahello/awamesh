@@ -1463,6 +1463,10 @@ async function viewSites(main) {
       <input id="pxPort" type="number" min="1" max="65535" value="${esc(String(d.port || 8080))}" style="width:100px;padding:6px 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
       <button class="btn sm" id="pxPortSave">保存并重启</button>
       <span class="dim" style="font-size:11px">当前 <span class="mono">${esc(String(d.port || 8080))}</span>（compose 里要同步映射）</span>
+      <span style="flex:1"></span>
+      <label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer">
+        <input type="checkbox" id="pxRewrite" ${d.rewriteInternal ? "checked" : ""}> 改写 HTML 内网地址（默认关）
+      </label>
     </div>
 
     <div class="card" style="margin-bottom:12px">
@@ -1613,6 +1617,12 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
       } catch (e) { toast(e.message, true); }
     };
   });
+
+  const pxRw = main.querySelector("#pxRewrite");
+  if (pxRw) pxRw.onchange = async () => {
+    try { await api("/api/proxy/rewrite", { method: "POST", body: JSON.stringify({ enabled: pxRw.checked }) }); toast(pxRw.checked ? "已开启改写" : "已关闭改写"); }
+    catch (e) { toast(e.message, true); }
+  };
 
   const pxSave = main.querySelector("#pxPortSave");
   if (pxSave) pxSave.onclick = async () => {
