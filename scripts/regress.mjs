@@ -111,6 +111,10 @@ try {
   const bin = await fetch(BASE + "/api/bin/frps");
   ok("/api/bin 无凭据被拒", bin.status === 401, bin.status);
 
+  // ---- 回归 29：上游域名（应用按域名选模板）----
+  ok("反代支持 upstreamHost", /opts\.upstreamHost/.test(fs.readFileSync("src/proxy.js", "utf8")));
+  ok("sites 有 upstream_host 列", /ALTER TABLE sites ADD COLUMN upstream_host/.test(fs.readFileSync("src/db.js", "utf8")));
+
   // ---- 回归 28：<script> 里的 http://本域名 也要改（BLOG_URL 之类）----
   ok("改写脚本内字符串字面量的 URL", /litRe/.test(fs.readFileSync("src/proxy.js", "utf8")));
 

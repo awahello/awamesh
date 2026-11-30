@@ -1561,6 +1561,10 @@ async function viewSites(main) {
               <input class="stNew" data-sid="${esc(s0.id)}" placeholder="再加一个源站，如 10.0.0.9:8080" style="flex:1;padding:6px 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
               <button class="btn sm" data-add="${esc(s0.id)}">＋ 增加源站</button>
             </div>
+            <div style="display:flex;gap:6px;margin-top:6px;align-items:center">
+              <span class="dim" style="font-size:11px;white-space:nowrap">上游域名</span>
+              <input class="stUp" data-sid="${esc(s0.id)}" value="${esc(s0.upstream_host || "")}" placeholder="应用认的域名，如 e1.akkdiy.cn（留空=用访问域名）" style="flex:1;padding:6px 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
+            </div>
           </div>
         </div>`).join("") || `<div class="empty">还没有配置</div>`}
       ${(() => {
@@ -1910,6 +1914,16 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
       try {
         await api(`/api/sites/${encodeURIComponent(site.id)}/update`, { method: "POST", body: JSON.stringify({ targets: [...site.targets, v] }) });
         toast("已添加源站"); renderView();
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+
+  // 上游域名（失焦保存）：应用按域名决定模板时用
+  main.querySelectorAll(".stUp").forEach(el => {
+    el.onchange = async () => {
+      try {
+        await api(`/api/sites/${encodeURIComponent(el.dataset.sid)}/update`, { method: "POST", body: JSON.stringify({ upstreamHost: el.value.trim() }) });
+        toast(el.value.trim() ? `已用 ${el.value.trim()} 作为上游域名` : "已清除上游域名");
       } catch (e) { toast(e.message, true); }
     };
   });

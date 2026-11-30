@@ -2147,9 +2147,9 @@ export async function api(req, res, url, body) {
     const id = "site_" + crypto.randomBytes(4).toString("hex");
     const expose = String(body?.expose || "direct") === "tunnel" ? "tunnel" : "direct";
     const exposePort = Number(body?.exposePort) > 0 ? Number(body.exposePort) : 80;
-    db.prepare("INSERT INTO sites(id,hostname,targets,mode,note,created_at,expose,expose_port) VALUES(?,?,?,?,?,?,?,?)")
+    db.prepare("INSERT INTO sites(id,hostname,targets,mode,note,created_at,expose,expose_port,upstream_host) VALUES(?,?,?,?,?,?,?,?,?)")
       .run(id, hostname, JSON.stringify(norm), body?.mode === "standby" ? "standby" : "lb",
-           String(body?.note || "").slice(0, 120), now(), expose, exposePort);
+           String(body?.note || "").slice(0, 120), now(), expose, exposePort, String(body?.upstreamHost || "").trim() || null);
     addEvent("site", `新增聚合入口 ${hostname} → ${norm.length} 个源站`);
     syncExposePortsFile();
     const auto = await syncAutoGateways().catch(() => null);
@@ -2279,8 +2279,9 @@ export async function api(req, res, url, body) {
         const n = normalizeTarget(m[2]);
         return m[1] + n.host + m[3];
       });
-    db.prepare("UPDATE sites SET targets = ?, mode = ? WHERE id = ?")
-      .run(JSON.stringify(targets), body?.mode === "standby" ? "standby" : row.mode, seg[1]);
+    const uh = body?.upstreamHost !== undefined ? String(body.upstreamHost || "").trim() : (row.upstream_host || "");
+    db.prepare("UPDATE sites SET targets = ?, mode = ?, upstream_host = ? WHERE id = ?")
+      .run(JSON.stringify(targets), body?.mode === "standby" ? "standby" : row.mode, uh || null, seg[1]);
     addEvent("site", `调整 ${row.hostname} 源站顺序（${targets.length} 个）`);
     const auto = await syncAutoGateways().catch(() => null);
     return { ok: true, targets, auto };

@@ -308,6 +308,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS sites (
   expose_port INTEGER,
   created_at INTEGER
 )`);
+// 上游 Host：应用按域名判断模板时，用这个域名去取页面（返回的地址会再换回访问域名）
+try { db.exec("ALTER TABLE sites ADD COLUMN upstream_host TEXT"); } catch {}
 // 老库补列（0.34.3 加的）
 try { db.exec("ALTER TABLE sites ADD COLUMN expose TEXT"); } catch {}
 try { db.exec("ALTER TABLE sites ADD COLUMN expose_port INTEGER"); } catch {}

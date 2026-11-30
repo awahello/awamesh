@@ -54,7 +54,11 @@ function proxyOnce(req, res, target, body, opts = {}) {
       if (HOP.has(k.toLowerCase())) continue;
       headers[k] = v;
     }
-    if (!keepHost && req.headers.host) headers.host = `${u.hostname}${u.port ? ":" + u.port : ""}`;
+    if (opts.upstreamHost) {
+      // 应用（Emlog 等）按 Host 决定用桌面版还是手机版模板：
+      // 这里用"应用认的域名"去取，返回的 HTML 再把域名换回访问域名
+      headers.host = opts.upstreamHost;
+    } else if (!keepHost && req.headers.host) headers.host = `${u.hostname}${u.port ? ":" + u.port : ""}`;
     headers["x-forwarded-host"] = req.headers.host || "";
     headers["x-forwarded-proto"] = req.headers["x-forwarded-proto"] || "http";
     headers["x-forwarded-for"] = (req.socket && req.socket.remoteAddress) || "";
@@ -116,6 +120,12 @@ function proxyOnce(req, res, target, body, opts = {}) {
       pres.on("end", () => {
         try {
           let html = Buffer.concat(chunks).toString("utf8");
+          // 上游 Host → 访问域名（把模板里写死的上游域名换回来）
+          if (opts.upstreamHost && opts.upstreamHost !== host) {
+            const uh = opts.upstreamHost.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            html = html.replace(new RegExp(`https?://${uh}`, "gi"), `${proto}://${host}`);
+            html = html.replace(new RegExp(`//${uh}`, "gi"), `//${host}`);
+          }
           if (needHttps) {
             // 精准改写：只动 HTML 属性值里的 http://本域名
             //   href="http://host/x"  src='http://host/x'  action=... poster=... data-src=...
@@ -190,7 +200,7 @@ async function handler(req, res) {
   for (let i = 0; i < Math.min(2, site.targets.length); i++) {
     const t = pickTarget(site);
     if (!t) break;
-    const opts = { httpsAssets: site.expose === "tunnel" };
+    const opts = { httpsAssets: site.expose === "tunnel", upstreamHost: site.upstream_host || "" };
     if (await proxyOnce(req, res, t, body, opts)) return;
 
     // 协议自适应：http 不通就试 https
