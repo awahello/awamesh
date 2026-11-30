@@ -1524,7 +1524,10 @@ async function viewSites(main) {
         <div style="border-top:1px solid var(--line);padding:12px 0">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <b class="mono">${esc(s0.hostname)}</b>
-            <span class="tag ${s0.mode === "standby" ? "warn" : "info"}">${s0.mode === "standby" ? "主备" : "负载均衡"}</span>
+            <select class="stModeSel" data-sid="${esc(s0.id)}" style="padding:3px 6px;border-radius:6px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);font-size:11px">
+              <option value="standby" ${s0.mode === "standby" ? "selected" : ""}>主备</option>
+              <option value="lb" ${s0.mode !== "standby" ? "selected" : ""}>负载均衡</option>
+            </select>
             ${s0.expose === "tunnel"
               ? `<span class="tag ok">隧道</span><span class="dim mono" style="font-size:11px">https://${esc(s0.hostname)}</span>`
               : `<span class="tag ${s0.expose_port && s0.expose_port !== 80 ? "warn" : ""}">直连 :${esc(String(s0.expose_port || 80))}</span>
@@ -1584,6 +1587,17 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
       : `直连模式：需要在 compose 里映射 <code>${exPort.value}:${d.port || 8080}</code>，云主机安全组也要放行 TCP ${exPort.value}`;
   };
   if (exSel) { exSel.onchange = syncExpose; exPort.onchange = syncExpose; syncExpose(); }
+
+  // 已配置的站点可直接切换 主备 / 负载均衡
+  main.querySelectorAll(".stModeSel").forEach(sel => {
+    sel.onchange = async () => {
+      try {
+        await api(`/api/sites/${encodeURIComponent(sel.dataset.sid)}/update`, { method: "POST", body: JSON.stringify({ mode: sel.value }) });
+        toast(sel.value === "standby" ? "已切换为主备（只用主源站，主挂了才用备）" : "已切换为负载均衡（多台必须内容一致）");
+        renderView();
+      } catch (e) { toast(e.message, true); renderView(); }
+    };
+  });
 
   main.querySelectorAll("[data-fixdns]").forEach(b => {
     b.onclick = async () => {
