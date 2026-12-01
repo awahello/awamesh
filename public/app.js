@@ -2181,6 +2181,9 @@ async function viewSettings(main) {
           每分钟同步一次数据；本机不可用时自动把域名切到备机；本机恢复后先把备机数据推回来再切回。
           <b>前提</b>：WireGuard 的 Endpoint 必须是域名（如 <span class="mono">mesh.example.com</span>），且 DNS 为灰云。
           ${location.protocol === "https:" ? "" : `<br><b style="color:var(--warn)">当前面板是 http：生成的命令里会包含同步密钥与 Cloudflare Token，请先上 HTTPS 再操作。</b>`}
+          <br>Endpoint 当前：<span class="mono">${esc((ha && ha.endpoint && ha.endpoint.host) || "未设置")}</span>
+          ${ha && ha.endpoint && ha.endpoint.isIp ? `<span class="tag warn" style="margin-left:6px">是 IP，切换后节点不会跟随</span>` : `<span class="tag ok" style="margin-left:6px">域名</span>`}
+          <button class="btn sm" id="haDns" style="margin-left:8px">检查并修复 DNS</button>
         </p>
         <div id="haBox">
           ${ha && ha.enabled ? `<div class="rows" style="margin-bottom:10px">
@@ -2703,6 +2706,17 @@ async function viewSettings(main) {
       };
     } catch (e) { toast(e.message, true); }
   };
+  const haDns = main.querySelector("#haDns");
+  if (haDns) haDns.onclick = async () => {
+    haDns.disabled = true;
+    try {
+      const r = await api("/api/standby/prepare-dns", { method: "POST", body: "{}" });
+      toast(r.action === "unchanged" ? `已就绪：${r.host} → ${r.ip}（灰云）` : `已修复：${r.host} → ${r.ip}（${r.action}）`);
+      renderView();
+    } catch (e) { toast(e.message, true); }
+    finally { haDns.disabled = false; }
+  };
+
   const haRot = main.querySelector("#haRotate");
   if (haRot) haRot.onclick = async () => {
     if (!confirm("重置后旧备机将无法再同步，需要重新安装。继续？")) return;

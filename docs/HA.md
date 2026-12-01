@@ -23,7 +23,8 @@
 1. 主控：设置 → 对外地址填成你能访问的域名（例如 `https://awamesh.example.com`）
 2. 主控：设置 → WireGuard 服务端 → Endpoint 填**域名**（例如 `mesh.example.com:51820`），DNS 必须是**灰云**
 3. 主控：设置 → 主备接管 → 生成备机安装命令
-4. 备机（root）：
+4. 主控：设置 → 主备接管 → 点「检查并修复 DNS」（自动补 A 记录、关橙云、TTL 60）
+5. 备机（root）：
 
 ```bash
 curl -fsSL 'https://awamesh.example.com/standby.sh?key=XXXX' | sh

@@ -1893,15 +1893,22 @@ export async function standbyScript(req) {
   L.push('    restart: "no"        # 由守护脚本控制启停，避免双活');
   L.push("YAML");
   L.push("");
-  L.push('cat > /usr/local/bin/awa-standby.sh <<AGENT');
-  L.push("#!/bin/sh");
-  L.push("set -u");
+  // 参数写进 env 文件；脚本本体用「带引号的 heredoc」，否则运行期变量（$ME/$CUR/$2…）
+  // 会在安装时被提前展开成空值 —— 语法能过，逻辑全废。
+  L.push('cat > /opt/awamesh-standby/agent.env <<ENV');
   L.push(`PANEL=${shq(panel)}`);
   L.push(`TOKEN=${shq(token)}`);
   L.push(`NAMES=${shq(names.join(","))}`);
   L.push(`A_IP=${shq(aip)}`);
   L.push(`ZONE=${shq(zoneName)}`);
   L.push(`CFTOKEN=${shq(cfOk ? cfToken() : "")}`);
+  L.push("ENV");
+  L.push('chmod 600 /opt/awamesh-standby/agent.env');
+  L.push("");
+  L.push("cat > /usr/local/bin/awa-standby.sh <<'AGENT'");
+  L.push("#!/bin/sh");
+  L.push("set -u");
+  L.push(". /opt/awamesh-standby/agent.env");
   L.push(`DIR=/opt/awamesh-standby`);
   L.push(`MISS=/tmp/awa-standby.miss`);
   L.push(`HIT=/tmp/awa-standby.hit`);
@@ -1919,7 +1926,7 @@ export async function standbyScript(req) {
   L.push('  [ -n "$ID" ] || { log "找不到 $1 的记录"; return 1; }');
   L.push('  curl -sS --max-time 10 -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE/dns_records/$ID" \\');
   L.push('    -H "Authorization: Bearer $CFTOKEN" -H "Content-Type: application/json" \\');
-  L.push('    --data "{\\"content\\":\\"$2\\",\\"ttl\\":60}" >/dev/null && log "DNS $1 -> $2"');
+  L.push('    --data "{\\"content\\":\\"$2\\",\\"ttl\\":60,\\"proxied\\":false}" >/dev/null && log "DNS $1 -> $2"');
   L.push("}");
   L.push("flip() { echo \"$NAMES\" | tr ',' '\\n' | while read -r n; do [ -n \"$n\" ] && dns_set \"$n\" \"$1\" || true; done; }");
   L.push("");
@@ -2047,7 +2054,47 @@ export function standbyStatus(req) {
     },
     names: standbyNames(String(req?.headers?.host || "")),
     cfReady: cfReady(),
+    endpoint: (() => {
+      const host = String(setting("wg_endpoint") || "").replace(/^\[/, "").split(":")[0];
+      return { host, isIp: /^\d{1,3}(\.\d{1,3}){3}$/.test(host) };
+    })(),
   };
+}
+
+/**
+ * 一键把主备前提补齐：Endpoint 域名的 A 记录存在、灰云（proxied=false）、指向本机当前公网 IP、TTL 60。
+ * 能自动的都自动；Endpoint 还是裸 IP 时只能报错让用户先改成域名（IP 无法跟随切换）。
+ */
+export async function prepareStandbyDns() {
+  if (!cfReady()) throw new Error("先配 Cloudflare Token 与 Account ID");
+  const host = String(setting("wg_endpoint") || "").replace(/^\[/, "").split(":")[0];
+  if (!host) throw new Error("还没设置 WireGuard Endpoint（设置 → WireGuard 服务端）");
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+    throw new Error(`Endpoint 现在是 IP（${host}）。主备切换只能靠域名：先把 Endpoint 改成域名（如 mesh.example.com:51820），再点这个按钮`);
+  }
+  const zone = await zoneFor(host);
+  if (!zone) throw new Error(`${host} 不在已托管的 Cloudflare zone 里`);
+  const ip = await publicIp();
+  if (!ip) throw new Error("取不到本机公网 IPv4（检查出网）");
+
+  const list = (await cf(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(host)}`)) || [];
+  const rec = list.find(r => r.type === "A");
+  if (!rec) {
+    await cf(`/zones/${zone.id}/dns_records`, {
+      method: "POST",
+      body: JSON.stringify({ type: "A", name: host, content: ip, ttl: 60, proxied: false }),
+    });
+    addEvent("settings", `已为 ${host} 创建 A 记录（灰云）→ ${ip}`);
+    return { ok: true, host, ip, action: "created" };
+  }
+  const patch = {};
+  if (String(rec.content) !== ip) patch.content = ip;
+  if (rec.proxied) patch.proxied = false;
+  if (Number(rec.ttl) !== 60) patch.ttl = 60;
+  if (!Object.keys(patch).length) return { ok: true, host, ip, action: "unchanged" };
+  await cf(`/zones/${zone.id}/dns_records/${rec.id}`, { method: "PATCH", body: JSON.stringify(patch) });
+  addEvent("settings", `已修正 ${host}：${Object.keys(patch).join("+")}（灰云 / ${ip} / TTL 60）`);
+  return { ok: true, host, ip, action: "updated", changed: Object.keys(patch) };
 }
 
 /** 生成「复制到备机执行」的那条命令 */
@@ -2433,6 +2480,9 @@ export async function api(req, res, url, body) {
   }
   if (url.pathname === "/api/standby/command" && method === "POST") {
     return standbyCommand(req);
+  }
+  if (url.pathname === "/api/standby/prepare-dns" && method === "POST") {
+    return await prepareStandbyDns();
   }
   if (url.pathname === "/api/standby/rotate" && method === "POST") {
     standbyToken(true);
