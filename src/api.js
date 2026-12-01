@@ -3300,6 +3300,14 @@ export async function api(req, res, url, body) {
   if (url.pathname === "/api/standby/as-relay" && method === "POST") {
     return standbyAsRelay();
   }
+  if (url.pathname === "/api/standby/forget" && method === "POST") {
+    for (const k of ["standby_token", "standby_ip", "standby_last", "standby_ok", "standby_ver", "standby_never_failback"]) {
+      setting(k, "");
+    }
+    try { fs.unlinkSync(`${cfg.dataDir}/standby-active`); } catch { /* ignore */ }
+    addEvent("settings", "已移除备机配置（本机继续作为主控）");
+    return { ok: true };
+  }
   if (url.pathname === "/api/standby/rotate" && method === "POST") {
     standbyToken(true);
     addEvent("settings", "已重置备机凭据（旧备机需要重新安装）");

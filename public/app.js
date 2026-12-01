@@ -2326,6 +2326,7 @@ async function viewSettings(main) {
               ? `<span class="dim" style="font-size:11px;line-height:2">备机不能生成下一台：先让它接管并勾选「永不回切」转正</span>`
               : `<button class="btn" id="haCmd">生成备机安装命令</button>`}
             ${ha && ha.standby && ha.standby.node && !String(ha.standby.node.roles || "").includes("relay") ? `<button class="btn" id="haRelay">把备机设为中继</button>` : ""}
+            ${ha && ha.enabled ? `<button class="btn danger" id="haForget">移除备机</button>` : ""}
             ${ha && ha.enabled && ha.canIssue !== false ? `<button class="btn danger" id="haRotate">重置备机凭据</button>` : ""}
           </div>
         </div>
@@ -2962,6 +2963,13 @@ async function viewSettings(main) {
       toast(`已标记 ${r.device.name} 为中继；到「中继节点」页部署 derper/frps 后生效`);
       renderView();
     } catch (e) { toast(e.message, true); }
+  };
+
+  const haF = main.querySelector("#haForget");
+  if (haF) haF.onclick = async () => {
+    if (!confirm("移除备机？\n\n只会清掉本面板里的备机记录，不会影响备机那台机器上的数据。\n备机上还需要手动停容器（命令我稍后给）。")) return;
+    try { await api("/api/standby/forget", { method: "POST", body: "{}" }); toast("已移除备机配置"); renderView(); }
+    catch (e) { toast(e.message, true); }
   };
 
   const haRot = main.querySelector("#haRotate");

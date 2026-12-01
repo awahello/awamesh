@@ -266,6 +266,9 @@ try {
   ok("主备状态带备机健康位", ha.body.standby && typeof ha.body.standby.ok === "boolean", ha.text.slice(0, 120));
   ok("主备状态带降级标记", typeof ha.body.demoted === "boolean", ha.text.slice(0, 120));
 
+  const fg = await req("/api/standby/forget", { method: "POST", body: "{}" });
+  ok("可移除备机配置", fg.status === 200 && fg.body.ok === true, fg.text.slice(0, 80));
+
   const un = await req("/api/standby/undemote", { method: "POST", body: "{}" });
   ok("可手动恢复为主控", un.status === 200 && un.body.demoted === false, un.text.slice(0, 120));
 
