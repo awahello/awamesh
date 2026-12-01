@@ -379,7 +379,7 @@ async function viewTraffic(main) {
     </div>
 
     <div class="card" style="margin-bottom:12px">
-      <div class="card-h"><b>接入链路</b><span>每台设备当前挂在哪、握手多久前、速率</span></div>
+      <div class="card-h"><b>接入链路</b><span>${d.fallback ? `备用入口：${esc(d.fallback.name)}（控制台失联 300 秒后自动切过去）` : "没有备用入口：控制台挂掉后这些节点之间会断"}</span></div>
       <div class="rows traffic-routes">
         <div class="row head"><span>设备</span><span>端点</span><span>实际路径</span><span>方式</span></div>
         ${uplinks.map(u => `

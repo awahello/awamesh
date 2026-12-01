@@ -820,10 +820,19 @@ export async function trafficSnapshot(hostHeader = "") {
     }
   }
 
+  // 备用入口：有公网地址的 hub 设备。节点侧脚本会在控制台失联 300s 后切到它。
+  const fbHub = db.prepare(`SELECT d.name, d.endpoint, d.wg_port FROM devices d
+    WHERE d.revoked_at IS NULL AND IFNULL(d.roles,'') LIKE '%hub%' AND IFNULL(d.endpoint,'') != ''
+    ORDER BY d.name LIMIT 1`).get();
+  const fallback = fbHub
+    ? { name: fbHub.name, endpoint: fbHub.endpoint.includes(":") ? fbHub.endpoint : `${fbHub.endpoint}:${fbHub.wg_port || 51820}` }
+    : null;
+
   // 每台设备的「接入链路」：它到底连到誰、经过什么
   const uplinks = links.map(l => ({
     from: l.name, fromIp: l.meshIp, method: l.method, via: l.via,
     endpoint: l.endpoint, age: l.age, rate: l.rate,
+    fallback,
     hops: l.up === "direct"
       ? [{ name: l.name, ip: l.meshIp, kind: "src" }, { name: "目标（直连）", kind: "dst" }]
       : [
@@ -898,7 +907,7 @@ export async function trafficSnapshot(hostHeader = "") {
     live: live.size > 0,                                  // 本次是否读到了内核实时数据
     sampledAt: newestSample || null,
     stale: newestSample ? (t - newestSample > 180) : true, // 采样超过 3 分钟＝数据不新鲜
-    summary, links, uplinks, routes: routeRows, sites: sitesOut, events,
+    summary, links, uplinks, fallback, routes: routeRows, sites: sitesOut, events,
   };
 }
 

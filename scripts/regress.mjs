@@ -251,6 +251,7 @@ try {
 
   const tr = await req("/api/traffic");
   ok("流量日志带接入链路", tr.status === 200 && Array.isArray(tr.body.uplinks), tr.text.slice(0, 80));
+  ok("接入链路标出备用入口", "fallback" in (tr.body || {}), tr.text.slice(0, 80));
   const rr = (tr.body.routes || [])[0] || {};
   ok("路由含去程/回程/原因", Array.isArray(rr.hops) && Array.isArray(rr.returnHops) && !!rr.reason, JSON.stringify(rr).slice(0, 160));
 
