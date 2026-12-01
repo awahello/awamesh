@@ -8,7 +8,7 @@ import { startConnector, stopConnector, connectorStatus } from "./connector.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cfg, log } from "./config.js";
-import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding } from "./api.js";
+import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding, standbyApi, standbyScript, ddnsRun, standbyKeyOk } from "./api.js";
 import { pruneSamples } from "./db.js";
 import { startProxy, probeSites } from "./proxy.js";
 import { seedIfEmpty, pruneEvents, addEvent, demoHeartbeat, clearDemo } from "./db.js";
@@ -638,6 +638,13 @@ const server = http.createServer(async (req, res) => {
       return res.end(r.config);
     }
 
+    if (p === "/standby.sh") {
+      const key = url.searchParams.get("key") || "";
+      if (!standbyKeyOk(key)) return json(res, 401, { error: "备用凭据无效" });
+      res.writeHead(200, { "Content-Type": "text/x-shellscript; charset=utf-8", "Cache-Control": "no-store" });
+      return res.end(await standbyScript(req));
+    }
+
     if (p === "/join.sh") {
       const key = url.searchParams.get("key") || "";
       if (!/^awa_[a-f0-9]{8,}$/.test(key)) return json(res, 400, { error: "密钥格式不正确" });
@@ -654,6 +661,12 @@ const server = http.createServer(async (req, res) => {
       let fwd = -1;
       try { fwd = Number(fs.readFileSync("/proc/sys/net/ipv4/ip_forward", "utf8").trim()); } catch { /* ignore */ }
       return json(res, 200, { ok: true, version: cfg.version, forward: fwd });
+    }
+
+    // 备机互调用 token 认证，不走登录态（主控挂掉时也要能被备机拉/推）
+    if (/^\/api\/standby\/(bundle|apply|beat)$/.test(p)) {
+      const body = req.method === "POST" ? await readBody(req) : null;
+      return json(res, 200, await standbyApi(p, req, url, body));
     }
 
     if (p.startsWith("/api/")) {
@@ -673,6 +686,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// 备机首次启动时库里还没有凭据：由安装脚本通过环境变量注入，保证第一次 apply 就能过
+if (process.env.AWA_STANDBY_TOKEN) setting("standby_token", process.env.AWA_STANDBY_TOKEN);
+
 if (cfg.backend === "mock") {
   // 只有显式要演示数据时才灌，避免"装完看到一堆假设备"
   if (process.env.AWA_DEMO === "1") seedIfEmpty();
@@ -683,6 +699,7 @@ if (cfg.backend === "mock") {
   }
 }
 ensureAdminCredential();
+
 if (cfg.backend === "mock") { demoHeartbeat(); setInterval(demoHeartbeat, 30_000).unref(); }
 pruneEvents();
 setInterval(pruneEvents, 6 * 3600 * 1000).unref();
@@ -1154,6 +1171,15 @@ server.listen(cfg.port, cfg.host, () => {
   setInterval(() => { ensureForwarding().catch(() => {}); }, 60_000).unref();
   // 每 60 秒给每条 mesh 连接采一次样，保留 3 天（面板「连接记录」用）
   setInterval(() => { sampleConnections().catch(() => {}); }, 60_000).unref();
+
+  // DDNS：按设置的间隔检查公网 IP 变化（默认 5 分钟）
+  setInterval(() => {
+    if (setting("ddns_enabled") !== "1") return;
+    const every = Math.max(1, Number(setting("ddns_interval") || 5)) * 60;
+    const last = Number(setting("ddns_at") || 0);
+    if (last && Date.now() / 1000 - last < every) return;
+    ddnsRun().catch(() => {});
+  }, 60_000).unref();
 
   // 聚合入口（本地反代）：把多个源站合成一个域名，默认 8080
   (async () => {

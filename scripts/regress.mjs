@@ -239,6 +239,35 @@ try {
   const devs = await req("/api/devices");
   const same = devs.body.devices.filter(x => x.name === "r1").length;
   ok("重复部署不会新增设备", same === 1, same);
+
+  // ---- 回归 36：主备高可用（B 方案）+ DDNS ----
+  const ha = await req("/api/standby");
+  ok("主备状态接口可用", ha.status === 200 && typeof ha.body.enabled === "boolean", ha.text.slice(0, 120));
+
+  const haCmd = await req("/api/standby/command", { method: "POST", body: "{}" });
+  ok("能生成备机安装命令", haCmd.status === 200 && /\/standby\.sh\?key=/.test(haCmd.body.command || ""), haCmd.text.slice(0, 160));
+
+  if (haCmd.body && haCmd.body.command) {
+    const key = (haCmd.body.command.match(/key=([^'"&\s]+)/) || [])[1] || "";
+    const r = await fetch(`${BASE}/standby.sh?key=${encodeURIComponent(key)}`);
+    const sh = await r.text();
+    ok("备机脚本可下载", r.status === 200 && sh.startsWith("#!/bin/sh"), r.status);
+    const tmp = path.join(DIR, "standby.sh");
+    fs.writeFileSync(tmp, sh);
+    ok("备机脚本语法可执行", spawnSyncSh(tmp) === 0, sh.slice(0, 120));
+    ok("备机脚本含接管与回切", /dns_set/.test(sh) && /A_IP/.test(sh) && /standby\/apply/.test(sh));
+  } else {
+    ok("备机脚本可下载", false);
+  }
+
+  const badToken = await fetch(`${BASE}/api/standby/bundle?token=nope`);
+  ok("备机接口拒绝错误凭据", badToken.status === 401, badToken.status);
+
+  const dd = await req("/api/ddns/config", { method: "POST", body: JSON.stringify({ enabled: true, names: "mesh.example.com" }) });
+  ok("DDNS 配置可保存", dd.status === 200 && dd.body.enabled === true && dd.body.names === "mesh.example.com", dd.text.slice(0, 120));
+  const dd2 = await req("/api/ddns/config", { method: "POST", body: JSON.stringify({ enabled: false }) });
+  ok("DDNS 可关闭", dd2.body.enabled === false);
+
 } finally {
   srv.kill();
   await new Promise(r => setTimeout(r, 800));

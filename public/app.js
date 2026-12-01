@@ -2140,6 +2140,7 @@ async function viewSettings(main) {
   const cf = await api("/api/cf/profile").catch(() => ({ enabled: false, tokenSet: false, account: "" }));
   const ts = await api("/api/ts/profile").catch(() => ({ enabled: false, hint: "", loginServer: "" }));
   const upd = await api("/api/update/check").catch(() => null);
+  const ha = await api("/api/standby").catch(() => null);
   main.innerHTML = `
     <div class="head"><div><h1>设置</h1><div class="sub">只读信息 + 少量可改项</div></div></div>
     <div class="grid c2e">
@@ -2171,6 +2172,52 @@ async function viewSettings(main) {
           <button class="btn" id="testPublicUrl">测一下</button>
         </div>
         <div id="publicUrlOut"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><b>主备接管（B 方案）</b><span>${ha && ha.enabled ? "已配置" : "未配置"}</span></div>
+        <p class="dim" style="font-size:11px;margin:0 0 8px">
+          在另一台服务器上执行下面这条命令，它会装一套同样的控制台并常驻热备：
+          每分钟同步一次数据；本机不可用时自动把域名切到备机；本机恢复后先把备机数据推回来再切回。
+          <b>前提</b>：WireGuard 的 Endpoint 必须是域名（如 <span class="mono">mesh.example.com</span>），且 DNS 为灰云。
+          ${location.protocol === "https:" ? "" : `<br><b style="color:var(--warn)">当前面板是 http：生成的命令里会包含同步密钥与 Cloudflare Token，请先上 HTTPS 再操作。</b>`}
+        </p>
+        <div id="haBox">
+          ${ha && ha.enabled ? `<div class="rows" style="margin-bottom:10px">
+             <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">备机地址</span><span class="mono">${esc((ha.standby && ha.standby.ip) || "还没上报")}</span></div>
+             <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">最后心跳</span><span class="mono">${ha.standby && ha.standby.last ? fmtTime(ha.standby.last) : "—"}</span></div>
+             <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">跟随切换的域名</span><span class="mono">${esc((ha.names || []).join(", ") || "未设置")}</span></div>
+             <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">Cloudflare</span><span class="mono">${ha.cfReady ? "已配置" : "未配置（备机无法切 DNS）"}</span></div>
+           </div>` : ""}
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn primary" id="haCmd">生成备机安装命令</button>
+            ${ha && ha.enabled ? `<button class="btn danger" id="haRotate">重置备机凭据</button>` : ""}
+          </div>
+        </div>
+        <div id="haOut"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><b>动态公网 IP（DDNS）</b><span>${ha && ha.ddns && ha.ddns.enabled ? "已开启" : "未开启"}</span></div>
+        <p class="dim" style="font-size:11px;margin:0 0 8px">
+          OpenWrt / 家宽的公网 IP 会变。开启后每 ${esc(String((ha && ha.ddns && ha.ddns.intervalMin) || 5))} 分钟检查一次，
+          变了就更新 Cloudflare 的 A 记录（TTL 60）。<b>WireGuard 用的域名必须是灰云</b>。
+        </p>
+        <div class="rows" style="margin-bottom:8px">
+          <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">当前公网 IP</span><span class="mono">${esc((ha && ha.ddns && ha.ddns.ip) || "—")}</span></div>
+          <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">最近检查</span><span class="mono">${ha && ha.ddns && ha.ddns.at ? fmtTime(ha.ddns.at) : "—"}</span></div>
+          <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">结果</span><span class="cell muted" style="white-space:normal">${esc((ha && ha.ddns && ha.ddns.msg) || "—")}</span></div>
+        </div>
+        <label class="dim" style="font-size:11px">要更新的域名（逗号分隔，如 mesh.example.com,awamesh.example.com）</label>
+        <input id="ddnsNames" value="${esc((ha && ha.ddns && ha.ddns.names) || "")}" placeholder="mesh.example.com" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0 8px">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <label style="display:flex;gap:6px;align-items:center;font-size:12px">
+            <input type="checkbox" id="ddnsOn" ${ha && ha.ddns && ha.ddns.enabled ? "checked" : ""}> 开启自动更新
+          </label>
+          <button class="btn primary" id="ddnsSave">保存</button>
+          <button class="btn" id="ddnsRun">立即更新</button>
+        </div>
+        <div id="ddnsOut"></div>
       </div>
 
       <div class="card">
@@ -2639,6 +2686,50 @@ async function viewSettings(main) {
     if (!confirm("清除本地保存的 Token？")) return;
     await api("/api/cf/profile", { method: "POST", body: JSON.stringify({ token: "" }) });
     toast("已清除"); renderView();
+  };
+
+  // 主备：生成备机安装命令
+  const haBtn = main.querySelector("#haCmd");
+  if (haBtn) haBtn.onclick = async () => {
+    try {
+      const r = await api("/api/standby/command", { method: "POST", body: "{}" });
+      const out = main.querySelector("#haOut");
+      out.innerHTML = `<div class="dim" style="font-size:11px;margin-top:10px">在备机（root）上执行：</div>
+        <div class="code" style="margin-top:6px">${esc(r.command)}</div>
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="haCopy">复制命令</button></div>`;
+      out.querySelector("#haCopy").onclick = async () => {
+        try { await navigator.clipboard.writeText(r.command); toast("已复制，去备机执行"); }
+        catch { toast("复制失败，手动选中上面的命令", true); }
+      };
+    } catch (e) { toast(e.message, true); }
+  };
+  const haRot = main.querySelector("#haRotate");
+  if (haRot) haRot.onclick = async () => {
+    if (!confirm("重置后旧备机将无法再同步，需要重新安装。继续？")) return;
+    try { await api("/api/standby/rotate", { method: "POST", body: "{}" }); toast("已重置凭据"); renderView(); }
+    catch (e) { toast(e.message, true); }
+  };
+
+  // DDNS
+  const ddnsSave = main.querySelector("#ddnsSave");
+  if (ddnsSave) ddnsSave.onclick = async () => {
+    try {
+      await api("/api/ddns/config", { method: "POST", body: JSON.stringify({
+        enabled: main.querySelector("#ddnsOn").checked,
+        names: main.querySelector("#ddnsNames").value.trim(),
+      }) });
+      toast("已保存"); renderView();
+    } catch (e) { toast(e.message, true); }
+  };
+  const ddnsBtn = main.querySelector("#ddnsRun");
+  if (ddnsBtn) ddnsBtn.onclick = async () => {
+    ddnsBtn.disabled = true;
+    try {
+      const r = await api("/api/ddns/run", { method: "POST", body: JSON.stringify({ names: main.querySelector("#ddnsNames").value.trim() }) });
+      toast(r.ok ? `公网 IP ${r.ip}，更新 ${r.changed} 个域名` : r.reason, !r.ok);
+      renderView();
+    } catch (e) { toast(e.message, true); }
+    finally { ddnsBtn.disabled = false; }
   };
   main.querySelector("#saveNet").onclick = async () => {
     try {

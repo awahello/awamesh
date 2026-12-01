@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 const env = process.env;
 
 export const cfg = {
-  "version": "0.45.0",
+  "version": "0.46.0",
   port: Number(env.AWA_PORT || 18443),
   host: env.AWA_HOST || "0.0.0.0",
   dataDir: path.resolve(env.AWA_DATA_DIR || "./data"),

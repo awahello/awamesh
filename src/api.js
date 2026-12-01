@@ -1,4 +1,4 @@
-import { cfg } from "./config.js";
+import { cfg, secret as appSecret } from "./config.js";
 import { db, now, setting, listRelays, listTunnels, listEvents, addEvent } from "./db.js";
 import { backend } from "./backends/index.js";
 import { cfApi as cf, cfEnabled, cfToken, setCfToken, cfAccount, setCfAccount, listAccounts, pingAccount, listTunnels as cfListTunnels, toRows, ensureTunnel, pickTunnel, listTunnelsRaw, publishIngress, zoneFor, pointDns, ensureDnsFor, deleteDnsFor, removeIngress, tunnelToken, listZones, purgeCacheFor } from "./cloudflare.js";
@@ -698,6 +698,9 @@ export async function trafficSnapshot(hostHeader = "") {
       }
     }
   }
+
+  // 设备多时路径表是 O(n²)，给个上限，避免页面卡死（保留前 400 条，按设备名排序稳定）
+  if (routeRows.length > 400) routeRows.length = 400;
 
   // ---- 对外入口：只列 awamesh 自己创建的站点，并给出「访客 → 源站」的完整链路 ----
   const sitesOut = sites.map((s) => {
@@ -1722,6 +1725,7 @@ export function exportBundle() {
     wgPeers: pick("wg_peers"),
     relays: pick("relays"),
     tunnels: pick("tunnels"),
+    sites: pick("sites"),
     authkeys: pick("authkeys"),
   };
 }
@@ -1730,7 +1734,7 @@ export function exportBundle() {
 export function importBundle(bundle, mode = "replace") {
   if (!bundle || bundle.app !== "awamesh") throw new Error("不是 awamesh 导出的文件");
   const replace = mode !== "merge";
-  const tables = { devices: bundle.devices, wg_peers: bundle.wgPeers, relays: bundle.relays, tunnels: bundle.tunnels, authkeys: bundle.authkeys };
+  const tables = { devices: bundle.devices, wg_peers: bundle.wgPeers, relays: bundle.relays, tunnels: bundle.tunnels, sites: bundle.sites, authkeys: bundle.authkeys };
   const counts = {};
 
   const insertRow = (table, row) => {
@@ -1762,6 +1766,363 @@ export function importBundle(bundle, mode = "replace") {
 
   addEvent("settings", `导入配置：${Object.entries(counts).map(([k, v]) => k + " " + v).join(" / ") || "仅设置"}（${replace ? "覆盖" : "合并"}）`);
   return { ok: true, mode: replace ? "replace" : "merge", counts };
+}
+
+/* ---------------- 主备高可用（B 方案）：备机热备 + 自动接管/回切 ---------------- */
+
+const shq = (v) => `'${String(v ?? "").replace(/'/g, "'\\''")}'`;
+
+export function standbyToken(rotate = false) {
+  if (rotate) setting("standby_token", "");
+  let t = setting("standby_token");
+  if (!t) {
+    t = crypto.randomBytes(24).toString("base64url");
+    setting("standby_token", t);
+  }
+  return t;
+}
+
+/** 定时安全比较，避免按字符提前返回泄露凭据 */
+function safeEq(a, b) {
+  const x = Buffer.from(String(a || ""), "utf8");
+  const y = Buffer.from(String(b || ""), "utf8");
+  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);
+}
+
+export function standbyKeyOk(token) {
+  return safeEq(token, setting("standby_token") || "");
+}
+
+function standbyAuthorized(token) {
+  if (!standbyKeyOk(token)) {
+    throw Object.assign(new Error("备用凭据无效"), { status: 401 });
+  }
+}
+
+/** 需要跟着主备一起切的域名：面板域名 + WireGuard 的 endpoint 域名 */
+function standbyNames(hostHeader) {
+  const names = new Set();
+  const panel = publicBase({ headers: { host: hostHeader } }).replace(/^https?:\/\//, "").split(":")[0];
+  if (panel && !/^\d+\.\d+\.\d+\.\d+$/.test(panel)) names.add(panel);
+  const wg = String(setting("wg_endpoint") || "").replace(/^\[/, "").split(":")[0];
+  if (wg && !/^\d+\.\d+\.\d+\.\d+$/.test(wg)) names.add(wg);
+  return [...names];
+}
+
+function cfReady() {
+  return !!(cfEnabled() && cfAccount());
+}
+
+/** 本机出口公网 IPv4：比 DNS 记录可靠（橙色云时记录里是 Cloudflare 的地址） */
+async function publicIp() {
+  for (const u of ["https://api.ipify.org", "https://ipv4.icanhazip.com"]) {
+    try {
+      const r = await fetch(u, { signal: AbortSignal.timeout(5000) });
+      const v = (await r.text()).trim();
+      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v)) return v;
+    } catch { /* 换下一个 */ }
+  }
+  return "";
+}
+
+/** 主控上取当前域名指向的 IP（给备机记「原主控地址」，回切时用） */
+async function currentDnsIp(name) {
+  const zone = await zoneFor(name);
+  if (!zone) return "";
+  const list = (await cf(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(name)}`).catch(() => [])) || [];
+  const a = list.find(r => r.type === "A");
+  return a ? String(a.content) : "";
+}
+
+/**
+ * 生成备机一键安装脚本。
+ * 备机常驻热备：容器开着、每分钟从主控拉 bundle；主控挂了它改 DNS 接管；
+ * 主控恢复后它先把数据推回主控，再改回 DNS。
+ */
+export async function standbyScript(req) {
+  const host = String(req?.headers?.host || "");
+  const panel = publicBase({ headers: { host } });
+  const token = standbyToken();
+  const names = standbyNames(host);
+  const wgName = String(setting("wg_endpoint") || "").split(":")[0];
+  const aip = (await publicIp().catch(() => ""))
+    || (names.length ? await currentDnsIp(names[0]).catch(() => "") : "");
+  const zoneName = names.length ? (await zoneFor(names[0]).catch(() => null))?.name || "" : "";
+  const cfOk = cfReady();
+  const secret = secretRaw();
+
+  const L = [];
+  L.push("#!/bin/sh");
+  L.push("# awamesh 备机一键安装：装容器 → 常驻热备 → 自动接管/回切");
+  L.push("set -eu");
+  L.push(`PANEL=${shq(panel)}`);
+  L.push(`TOKEN=${shq(token)}`);
+  L.push(`SECRET=${shq(secret)}`);
+  L.push(`NAMES=${shq(names.join(","))}`);
+  L.push(`A_IP=${shq(aip)}`);
+  L.push(`ZONE=${shq(zoneName)}`);
+  L.push(`CFTOKEN=${shq(cfOk ? cfToken() : "")}`);
+  L.push(`WG_NAME=${shq(wgName)}`);
+  L.push("");
+  L.push('command -v docker >/dev/null 2>&1 || { echo "先装 docker"; exit 1; }');
+  L.push("docker compose version >/dev/null 2>&1 || { echo \"需要 docker compose\"; exit 1; }");
+  L.push("");
+  L.push('DIR=/opt/awamesh-standby');
+  L.push('mkdir -p "$DIR/data"');
+  L.push('cd "$DIR"');
+  L.push("");
+  L.push('cat > docker-compose.yml <<YAML');
+  L.push("services:");
+  L.push("  awamesh:");
+  L.push("    image: ghcr.io/awahello/awamesh:latest");
+  L.push("    container_name: awamesh-standby");
+  L.push("    cap_add: [NET_ADMIN, SYS_MODULE]");
+  L.push('    sysctls: { net.ipv4.ip_forward: "1" }');
+  L.push("    ports:");
+  L.push('      - "18443:18443"');
+  L.push('      - "51820:51820/udp"');
+  L.push('      - "18080:18080"');
+  L.push("    environment:");
+  L.push("      - AWA_SECRET=$SECRET");
+  L.push("      - AWA_PORT=18443");
+  L.push("      - AWA_DATA_DIR=/data");
+  L.push("      - AWA_BACKEND=wg");
+  L.push("      - AWA_STANDBY_TOKEN=$TOKEN");
+  L.push("    volumes:");
+  L.push('      - "./data:/data"');
+  L.push('    restart: "no"        # 由守护脚本控制启停，避免双活');
+  L.push("YAML");
+  L.push("");
+  L.push('cat > /usr/local/bin/awa-standby.sh <<AGENT');
+  L.push("#!/bin/sh");
+  L.push("set -u");
+  L.push(`PANEL=${shq(panel)}`);
+  L.push(`TOKEN=${shq(token)}`);
+  L.push(`NAMES=${shq(names.join(","))}`);
+  L.push(`A_IP=${shq(aip)}`);
+  L.push(`ZONE=${shq(zoneName)}`);
+  L.push(`CFTOKEN=${shq(cfOk ? cfToken() : "")}`);
+  L.push(`DIR=/opt/awamesh-standby`);
+  L.push(`MISS=/tmp/awa-standby.miss`);
+  L.push(`HIT=/tmp/awa-standby.hit`);
+  L.push("");
+  L.push("log() { echo \"$(date) $*\" >> /var/log/awa-standby.log 2>/dev/null || true; }");
+  L.push('up() { curl -fsS --max-time 5 "$PANEL/api/health" >/dev/null 2>&1; }');
+  L.push("me_ip() { curl -4 -fsS --max-time 8 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 8 https://ifconfig.me/ip 2>/dev/null; }");
+  L.push("dns_get() {");
+  L.push('  curl -sS --max-time 10 "https://api.cloudflare.com/client/v4/zones/$ZONE/dns_records?name=$1" \\');
+  L.push('    -H "Authorization: Bearer $CFTOKEN" | sed -n \'s/.*"content":"\\([^"]*\\)".*/\\1/p\' | head -1');
+  L.push("}");
+  L.push("dns_set() {");
+  L.push('  R=$(curl -sS --max-time 10 "https://api.cloudflare.com/client/v4/zones/$ZONE/dns_records?name=$1" -H "Authorization: Bearer $CFTOKEN")');
+  L.push('  ID=$(printf \'%s\' "$R" | sed -n \'s/.*"id":"\\([a-f0-9]\\{32\\}\\)".*/\\1/p\' | head -1)');
+  L.push('  [ -n "$ID" ] || { log "找不到 $1 的记录"; return 1; }');
+  L.push('  curl -sS --max-time 10 -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE/dns_records/$ID" \\');
+  L.push('    -H "Authorization: Bearer $CFTOKEN" -H "Content-Type: application/json" \\');
+  L.push('    --data "{\\"content\\":\\"$2\\",\\"ttl\\":60}" >/dev/null && log "DNS $1 -> $2"');
+  L.push("}");
+  L.push("flip() { echo \"$NAMES\" | tr ',' '\\n' | while read -r n; do [ -n \"$n\" ] && dns_set \"$n\" \"$1\" || true; done; }");
+  L.push("");
+  L.push('cd "$DIR" || exit 0');
+  L.push("docker compose up -d >/dev/null 2>&1 || true");
+  L.push('ME=$(me_ip || true)');
+  L.push('FIRST=$(echo "$NAMES" | cut -d, -f1)');
+  L.push('DNS_OK=0; [ -n "$ZONE" ] && [ -n "$CFTOKEN" ] && [ -n "$A_IP" ] && DNS_OK=1');
+  L.push('if [ "$DNS_OK" != 1 ]; then log "未配置 Cloudflare 或缺少原地址：只同步数据，不切 DNS"; fi');
+  L.push("");
+  L.push("if up; then");
+  L.push('  echo 0 > "$MISS"');
+  L.push('  if [ -n "$ME" ]; then curl -sS --max-time 5 -X POST "$PANEL/api/standby/beat?token=$TOKEN" -H "Content-Type: application/json" --data "{\\"ip\\":\\"$ME\\"}" >/dev/null 2>&1 || true; fi');
+  L.push('  CUR=""; [ "$DNS_OK" = 1 ] && CUR=$(dns_get "$FIRST")');
+  L.push('  if [ "$DNS_OK" = 1 ] && [ -n "$ME" ] && [ "$CUR" = "$ME" ]; then');
+  L.push("    # 我正在接管：不能先拉主控数据，否则会覆盖接管期间产生的新数据");
+  L.push('    H=$(( $(cat "$HIT" 2>/dev/null || echo 0) + 1 )); echo "$H" > "$HIT"');
+  L.push('    if [ "$H" -ge 3 ]; then');
+  L.push('      log "主控恢复：回推数据并切回"');
+  L.push('      curl -fsS --max-time 15 "http://127.0.0.1:18443/api/standby/bundle?token=$TOKEN" -o /tmp/awa.back.json 2>/dev/null && curl -fsS --max-time 20 -X POST "$PANEL/api/standby/apply?token=$TOKEN" -H "Content-Type: application/json" --data-binary @/tmp/awa.back.json >/dev/null 2>&1 || true');
+  L.push('      [ -n "$A_IP" ] && flip "$A_IP" || true');
+  L.push('      echo 0 > "$HIT"');
+  L.push("    fi");
+  L.push("  else");
+  L.push('    rm -f "$HIT"');
+  L.push("    # 备机状态：拉主控数据覆盖本机（本机不产生新数据）");
+  L.push('    if curl -fsS --max-time 15 "$PANEL/api/standby/bundle?token=$TOKEN" -o /tmp/awa.bundle.json 2>/dev/null; then');
+  L.push('      curl -fsS --max-time 20 -X POST "http://127.0.0.1:18443/api/standby/apply?token=$TOKEN" -H "Content-Type: application/json" --data-binary @/tmp/awa.bundle.json >/dev/null 2>&1 || true');
+  L.push("    fi");
+  L.push("  fi");
+  L.push("else");
+  L.push('  rm -f "$HIT"');
+  L.push('  M=$(( $(cat "$MISS" 2>/dev/null || echo 0) + 1 )); echo "$M" > "$MISS"');
+  L.push('  if [ "$M" -ge 3 ]; then');
+  L.push('    CUR=""; [ "$DNS_OK" = 1 ] && CUR=$(dns_get "$FIRST")');
+  L.push('    if [ "$DNS_OK" = 1 ] && [ -n "$ME" ] && [ "$CUR" != "$ME" ]; then');
+  L.push('      log "主控不可用，接管：DNS -> $ME"');
+  L.push('      flip "$ME" || true');
+  L.push("    fi");
+  L.push("  fi");
+  L.push("fi");
+  L.push("AGENT");
+  L.push("");
+  L.push('chmod +x /usr/local/bin/awa-standby.sh');
+  L.push('# 每分钟跑一次（幂等）；cron 不支持则退回后台循环');
+  L.push('if command -v crontab >/dev/null 2>&1; then');
+  L.push('  (crontab -l 2>/dev/null | grep -v awa-standby; echo "* * * * * /usr/local/bin/awa-standby.sh") | crontab -');
+  L.push("else");
+  L.push('  sed -i "/awa-standby.sh/d" /etc/rc.local 2>/dev/null || true');
+  L.push('  echo "(while true; do /usr/local/bin/awa-standby.sh; sleep 60; done) &" >> /etc/rc.local 2>/dev/null || true');
+  L.push("fi");
+  L.push("");
+  L.push("docker compose up -d");
+  L.push("/usr/local/bin/awa-standby.sh || true");
+  L.push('echo "备机已就绪：$DIR（每分钟同步一次，主控故障自动接管）"');
+  return L.join("\n") + "\n";
+}
+
+/** 生成命令时把「同一把加密密钥」带给备机：AWA_SECRET 优先，否则用 data/secret.key 的内容 */
+function secretRaw() {
+  return String(process.env.AWA_SECRET || appSecret || "");
+}
+
+/** 导入备机数据后，让内核接口与库里的私钥 / 对端表一致（否则接管后节点握不上手） */
+async function reapplyWg() {
+  if (!isManaged()) return false;
+  const cidr = cfg.meshCidr || "10.88.0.0/24";
+  const serverIp = hostInCidr(cidr, 1);
+  const bits = Number(String(cidr).split("/")[1]) || 24;
+  const port = Number(setting("wg_port") || process.env.AWA_WG_PORT || 51820);
+  await wg.ensure(serverIp, Number(setting("wg_mtu") || cfg.mtu), port, bits);
+  const peers = db.prepare(`SELECT p.public_key, p.address, d.routes FROM wg_peers p
+    JOIN devices d ON d.id = p.device_id WHERE d.revoked_at IS NULL`).all();
+  for (const p of peers) {
+    try { await wg.addPeer(p.public_key, p.address, splitRoutes(p.routes)); } catch { /* 单个失败不影响其它 */ }
+  }
+  return true;
+}
+
+/** 备机侧（以及回推时主控侧）调用的接口：凭 token 认证，不需要登录 */
+export async function standbyApi(p, req, url, body) {
+  const token = url.searchParams.get("token") || "";
+  standbyAuthorized(token);
+
+  if (p === "/api/standby/bundle" && req.method === "GET") {
+    // 后台口令不在 exportBundle 里（备份导入不该覆盖口令），但主备必须一致，
+    // 否则接管后要用备机自己的初始口令登录，用户会以为"数据丢了"。
+    return { ok: true, at: now(), bundle: exportBundle(), admin: setting("admin_credential") || "" };
+  }
+  if (p === "/api/standby/apply" && req.method === "POST") {
+    const bundle = body?.bundle || body;
+    const keyBefore = setting("wg_server_priv") || "";
+    const sigBefore = db.prepare("SELECT IFNULL(group_concat(device_id || ':' || public_key), '') s FROM wg_peers").get().s;
+    const r = importBundle(bundle, "replace");
+    // 后台口令单独带过来（见 bundle 接口注释）
+    if (body?.admin) setting("admin_credential", body.admin);
+    // 备机上第一次同步会带来主控的 WG 私钥；内核里的 awa0 还是备机自己那把，
+    // 不重载的话节点永远握不上手 —— 换过私钥就必须重建接口并对齐对端。
+    const sigAfter = db.prepare("SELECT IFNULL(group_concat(device_id || ':' || public_key), '') s FROM wg_peers").get().s;
+    const keyChanged = (setting("wg_server_priv") || "") !== keyBefore;
+    if (keyChanged || sigBefore !== sigAfter) {
+      await reapplyWg().catch(() => {});
+    }
+    // 每分钟同步一次，成功不必刷事件；只在真正换了密钥时记一笔
+    if (keyChanged) addEvent("settings", "备机已同步主控配置（含 WG 服务端密钥）");
+    return { ok: true, ...r };
+  }
+  if (p === "/api/standby/beat" && req.method === "POST") {
+    setting("standby_ip", String(body?.ip || ""));
+    setting("standby_last", String(now()));
+    return { ok: true };
+  }
+  throw Object.assign(new Error("未知的备用接口"), { status: 404 });
+}
+
+/** 面板里展示的主备状态 */
+export function standbyStatus(req) {
+  const token = setting("standby_token") || "";
+  return {
+    enabled: !!token,
+    tokenTail: token ? token.slice(-6) : "",
+    standby: {
+      ip: setting("standby_ip") || "",
+      last: Number(setting("standby_last") || 0) || null,
+    },
+    names: standbyNames(String(req?.headers?.host || "")),
+    cfReady: cfReady(),
+  };
+}
+
+/** 生成「复制到备机执行」的那条命令 */
+export function standbyCommand(req) {
+  const base = publicBase({ headers: { host: String(req?.headers?.host || "") } });
+  const token = standbyToken();
+  return { command: `curl -fsSL '${base}/standby.sh?key=${token}' | sh`, url: `${base}/standby.sh?key=${token}` };
+}
+
+/* ---------------- DDNS：动态公网 IP 自动更新 A 记录 ---------------- */
+
+export async function ddnsRun(namesOverride = "") {
+  if (!cfReady()) return { ok: false, reason: "没配 Cloudflare Token / Account ID" };
+  const names = String(namesOverride || setting("ddns_names") || "")
+    .split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
+  if (!names.length) return { ok: false, reason: "还没填要更新的域名" };
+
+  let ip = "";
+  for (const u of ["https://api.ipify.org", "https://ifconfig.me/ip", "https://ipv4.icanhazip.com"]) {
+    try {
+      const r = await fetch(u, { signal: AbortSignal.timeout(6000) });
+      const v = (await r.text()).trim();
+      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v)) { ip = v; break; }
+    } catch { /* 换下一个 */ }
+  }
+  if (!ip) return { ok: false, reason: "取不到公网 IPv4" };
+
+  const out = [];
+  for (const name of names) {
+    try {
+      const zone = await zoneFor(name);
+      if (!zone) { out.push({ name, ok: false, reason: "不在已托管的 zone" }); continue; }
+      const list = (await cf(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(name)}`)) || [];
+      const rec = list.find(r => r.type === "A") || list[0];
+      if (!rec) { out.push({ name, ok: false, reason: "没有 A 记录（先手动建一条）" }); continue; }
+      if (String(rec.content) === ip) { out.push({ name, ok: true, changed: false, ip }); continue; }
+      await cf(`/zones/${zone.id}/dns_records/${rec.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ content: ip, ttl: 60 }),
+      });
+      out.push({ name, ok: true, changed: true, ip, from: rec.content });
+    } catch (e) {
+      out.push({ name, ok: false, reason: e.message });
+    }
+  }
+  const changed = out.filter(x => x.changed).length;
+  setting("ddns_ip", ip);
+  setting("ddns_at", String(now()));
+  setting("ddns_msg", out.map(x => `${x.name}:${x.ok ? (x.changed ? "已更新" : "未变") : x.reason}`).join("; "));
+  if (changed) addEvent("settings", `DDNS：${ip}（更新 ${changed} 个域名）`);
+  return { ok: true, ip, changed, results: out };
+}
+
+export function ddnsStatus() {
+  const sug = new Set();
+  const panel = String(setting("public_url") || "").replace(/^https?:\/\//, "").split(":")[0];
+  if (panel && !/^\d+\.\d+\.\d+\.\d+$/.test(panel)) sug.add(panel);
+  const wg = String(setting("wg_endpoint") || "").replace(/^\[/, "").split(":")[0];
+  if (wg && !/^\d+\.\d+\.\d+\.\d+$/.test(wg)) sug.add(wg);
+  return {
+    enabled: setting("ddns_enabled") === "1",
+    names: setting("ddns_names") || [...sug].join(","),
+    ip: setting("ddns_ip") || "",
+    at: Number(setting("ddns_at") || 0) || null,
+    msg: setting("ddns_msg") || "",
+    intervalMin: Number(setting("ddns_interval") || 5),
+  };
+}
+
+export function setDdns(cfgIn = {}) {
+  if (cfgIn.enabled !== undefined) setting("ddns_enabled", cfgIn.enabled ? "1" : "0");
+  if (cfgIn.names !== undefined) setting("ddns_names", String(cfgIn.names || "").trim());
+  if (cfgIn.intervalMin !== undefined) setting("ddns_interval", String(Math.max(1, Number(cfgIn.intervalMin) || 5)));
+  addEvent("settings", `DDNS ${setting("ddns_enabled") === "1" ? "开启" : "关闭"}：${setting("ddns_names") || "未填域名"}`);
+  return ddnsStatus();
 }
 
 /** 有效 Endpoint：设置里的 > AWA_PUBLIC_HOST > 请求 Host 推导 */
@@ -2065,6 +2426,22 @@ export async function api(req, res, url, body) {
   if (url.pathname === "/api/traffic" && method === "GET") {
     return await trafficSnapshot(req.headers.host);
   }
+
+  // 主备 + DDNS
+  if (url.pathname === "/api/standby" && method === "GET") {
+    return { ...standbyStatus(req), ddns: ddnsStatus() };
+  }
+  if (url.pathname === "/api/standby/command" && method === "POST") {
+    return standbyCommand(req);
+  }
+  if (url.pathname === "/api/standby/rotate" && method === "POST") {
+    standbyToken(true);
+    addEvent("settings", "已重置备机凭据（旧备机需要重新安装）");
+    return { ok: true };
+  }
+  if (url.pathname === "/api/ddns" && method === "GET") return ddnsStatus();
+  if (url.pathname === "/api/ddns/config" && method === "POST") return setDdns(body || {});
+  if (url.pathname === "/api/ddns/run" && method === "POST") return await ddnsRun(body?.names || "");
 
   if (url.pathname === "/api/devices" && method === "GET") {
     const devices = await be.devices();
