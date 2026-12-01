@@ -39,6 +39,23 @@ export function proxyPort() {
 
 let ovCache = null;
 
+/** 统一在线判定：wg 握手（last_seen）或 HTTP 上报（last_hit）任一在 180s 内即在线 */
+function mergeHits(devices) {
+  const hits = new Map(db.prepare("SELECT id, last_hit FROM devices").all().map(r => [r.id, r.last_hit]));
+  const t = now();
+  for (const d of devices || []) {
+    const h = hits.get(d.id) || 0;
+    d.last_hit = h || null;
+    d.endpoint_stale = !h || (t - h > 3600);
+    if (h && t - h < 180) {
+      d.online = true;
+      d.last_seen = Math.max(Number(d.last_seen || 0), h);
+      if (!d.path) d.path = "http";
+    }
+  }
+  return devices;
+}
+
 function overview(devices) {
   const online = devices.filter(d => d.online && !d.revoked_at);
   const relayPaths = online.filter(d => d.path === "relay");
@@ -92,9 +109,9 @@ export function healthChecks(devices, req) {
 
   const tunnels = db.prepare("SELECT * FROM tunnels").all().filter(t => t.source === "awamesh");
   const tunOk = tunnels.filter(t => t.health === "ok").length;
-  add("tunnel", "Cloudflare 隧道",
+  add("tunnel", "发布服务（隧道）",
     tunnels.length === 0 ? "warn" : (tunOk === tunnels.length ? "ok" : "warn"),
-    tunnels.length ? `${tunOk}/${tunnels.length} 健康` : "还没有发布入口");
+    tunnels.length ? `${tunOk}/${tunnels.length} 健康 · 共 ${pubCount} 个已发布域名` : "还没有发布入口");
 
   let ps = { running: false, port: 0 };
   try { ps = proxyStatus() || ps; } catch { /* ignore */ }
@@ -114,6 +131,15 @@ export function healthChecks(devices, req) {
   add("ddns", "动态 IP（DDNS）",
     !dd.enabled ? "warn" : (dd.ip ? "ok" : "warn"),
     dd.enabled ? (dd.ip ? `已更新到 ${dd.ip}` : "已开启，但还没成功取到公网 IP") : "未开启");
+
+  const pubCount = db.prepare("SELECT COUNT(*) c FROM tunnels WHERE source = 'awamesh'").get().c;
+  const tsOn = !!secretSetting("ts_authkey", process.env.AWA_TS_AUTHKEY || "");
+  add("tailscale", "Tailscale 兜底", tsOn ? "ok" : "warn",
+    tsOn ? "已配置：UDP 被封时走 DERP" : "未配置（可选，UDP 被封时的兜底通道）");
+
+  const lanCount = db.prepare("SELECT COUNT(*) c FROM devices WHERE revoked_at IS NULL AND IFNULL(lan_cidr,'') != ''").get().c;
+  add("lan", "内网发布", lanCount ? "ok" : "warn",
+    lanCount ? `${lanCount} 个内网网段已发布到 mesh` : "未发布（可选，用于访问节点后面的 LAN）");
 
   add("cf", "Cloudflare", cfReady() ? "ok" : "warn",
     cfReady() ? "Token 可用" : "未配置（DNS / 隧道 / 清缓存不可用）");
@@ -782,6 +808,20 @@ export async function trafficSnapshot(hostHeader = "") {
     }
   }
 
+  // 每台设备的「接入链路」：它到底连到誰、经过什么
+  const uplinks = links.map(l => ({
+    from: l.name, fromIp: l.meshIp, method: l.method, via: l.via,
+    endpoint: l.endpoint, age: l.age, rate: l.rate,
+    hops: l.up === "direct"
+      ? [{ name: l.name, ip: l.meshIp, kind: "src" }, { name: "目标（直连）", kind: "dst" }]
+      : [
+        { name: l.name, ip: l.meshIp, kind: "src" },
+        ...(l.up === "relay" ? [{ name: l.via, kind: "relay" }] : []),
+        ...(l.up === "derp" ? [{ name: "Tailscale DERP", kind: "derp" }] : []),
+        { name: "控制台", ip: "10.88.0.1", kind: "hub" },
+      ],
+  }));
+
   // 设备多时路径表是 O(n²)，给个上限，避免页面卡死（保留前 400 条，按设备名排序稳定）
   if (routeRows.length > 400) routeRows.length = 400;
 
@@ -846,7 +886,7 @@ export async function trafficSnapshot(hostHeader = "") {
     live: live.size > 0,                                  // 本次是否读到了内核实时数据
     sampledAt: newestSample || null,
     stale: newestSample ? (t - newestSample > 180) : true, // 采样超过 3 分钟＝数据不新鲜
-    summary, links, routes: routeRows, sites: sitesOut, events,
+    summary, links, uplinks, routes: routeRows, sites: sitesOut, events,
   };
 }
 
@@ -2650,7 +2690,7 @@ export async function api(req, res, url, body) {
         new Promise((r) => setTimeout(() => r(null), 3000)),
       ]);
     } catch { devices = null; }
-    if (devices) ovCache = devices;
+    if (devices) ovCache = mergeHits(devices);
     devices = devices || ovCache || [];
     return {
       ...overview(devices),
@@ -2699,18 +2739,7 @@ export async function api(req, res, url, body) {
     const devices = await be.devices();
     // 「在线」有两条依据：wg 握手（last_seen）或 HTTP 上报（last_hit）。
     // 只走 HTTP 的节点（UDP 被挡、NAT 后、代理出口）也应该显示在线。
-    const hits = new Map(db.prepare("SELECT id, last_hit FROM devices").all().map(r => [r.id, r.last_hit]));
-    const nowS = now();
-    for (const d of devices) {
-      const h = hits.get(d.id) || 0;
-      d.endpoint_stale = !h || (nowS - h > 3600);
-      d.last_hit = h || null;
-      if (h && nowS - h < 180) {
-        d.online = true;
-        d.last_seen = Math.max(Number(d.last_seen || 0), h);
-        if (!d.path) d.path = "http";
-      }
-    }
+    mergeHits(devices);
     const filter = url.searchParams.get("filter") || "all";
     let list = devices;
     if (filter === "online") list = devices.filter(d => d.online && !d.revoked_at);

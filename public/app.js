@@ -320,6 +320,7 @@ async function viewTraffic(main) {
   const s = d.summary || {};
   const links = d.links || [];
   const routes = d.routes || [];
+  const uplinks = d.uplinks || [];
   const sites = d.sites || [];
   const ev = d.events || [];
   const fresh = d.live ? "实时（本次已读内核）" : "采样数据";
@@ -359,6 +360,35 @@ async function viewTraffic(main) {
             <span class="cell dim mono">${fmtBytes(l.rx)} / ${fmtBytes(l.tx)}</span>
             <span class="cell"><span class="dot ${l.health === "在线" ? "ok" : l.health === "离线" ? "bad" : ""}"></span> ${esc(l.health)}</span>
           </div>`).join("") || `<div class="empty">还没有设备</div>`}
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:12px">
+      <div class="card-h"><b>查路径</b><span>选两端，看完整跳点与原因</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select id="pfFrom" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
+          ${links.map(l => `<option value="${esc(l.name)}">${esc(l.name)} · ${esc(l.meshIp)}</option>`).join("")}
+        </select>
+        <span class="dim">→</span>
+        <select id="pfTo" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
+          ${links.map(l => `<option value="${esc(l.name)}">${esc(l.name)} · ${esc(l.meshIp)}</option>`).join("")}
+        </select>
+        <button class="btn primary" id="pfGo">查看路径</button>
+      </div>
+      <div id="pfOut" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card" style="margin-bottom:12px">
+      <div class="card-h"><b>接入链路</b><span>每台设备当前挂在哪、握手多久前、速率</span></div>
+      <div class="rows traffic-routes">
+        <div class="row head"><span>设备</span><span>端点</span><span>实际路径</span><span>方式</span></div>
+        ${uplinks.map(u => `
+          <div class="row">
+            <span class="cell">${esc(u.from)} <span class="dim mono">${esc(u.fromIp)}</span></span>
+            <span class="cell mono">${esc(u.endpoint || "—")}</span>
+            <span class="cell chain">${hopChain(u.hops)}</span>
+            <span class="cell">${methodTag(u.method)}</span>
+          </div>`).join("") || `<div class="empty">还没有接入链路</div>`}
       </div>
     </div>
 
@@ -431,6 +461,23 @@ async function viewTraffic(main) {
         </div>`).join("") || `<div class="empty">暂无事件</div>`}
       </div>
     </div>`;
+
+  const pfGo = main.querySelector("#pfGo");
+  if (pfGo) pfGo.onclick = () => {
+    const f = main.querySelector("#pfFrom").value;
+    const t = main.querySelector("#pfTo").value;
+    const out = main.querySelector("#pfOut");
+    if (f === t) { out.innerHTML = `<div class="empty">两端要选不同的设备</div>`; return; }
+    const r = routes.find(x => x.from === f && x.to === t);
+    if (!r) { out.innerHTML = `<div class="empty">没有这条路径（可能还没采样到）</div>`; return; }
+    out.innerHTML = `
+      <div class="rows">
+        <div class="row" style="grid-template-columns:70px 1fr"><span class="dim">去程</span><span class="cell chain">${hopChain(r.hops)}</span></div>
+        <div class="row" style="grid-template-columns:70px 1fr"><span class="dim">回程</span><span class="cell chain">${hopChain(r.returnHops || [])}</span></div>
+        <div class="row" style="grid-template-columns:70px 1fr"><span class="dim">方式</span><span class="cell">${methodTag(r.method)}</span></div>
+        <div class="row" style="grid-template-columns:70px 1fr"><span class="dim">原因</span><span class="cell muted" style="white-space:normal">${esc(r.reason || "")}</span></div>
+      </div>`;
+  };
 
   main.querySelector('[data-act="refresh"]').onclick = () => renderView();
   clearInterval(S.timer);   // 静默刷新会反复进这个函数，不清会叠加定时器

@@ -246,9 +246,11 @@ try {
 
   // ---- 回归 36：主备高可用（B 方案）+ DDNS ----
   const ov = await req("/api/overview");
-  ok("概览带全功能体检", ov.status === 200 && Array.isArray(ov.body.checks) && ov.body.checks.length >= 8, ov.text.slice(0, 120));
+  ok("概览带全功能体检", ov.status === 200 && Array.isArray(ov.body.checks) && ov.body.checks.length >= 10, ov.text.slice(0, 120));
+  ok("体检覆盖 Tailscale 与内网发布", (ov.body.checks || []).some(c => c.key === "tailscale") && (ov.body.checks || []).some(c => c.key === "lan"));
 
   const tr = await req("/api/traffic");
+  ok("流量日志带接入链路", tr.status === 200 && Array.isArray(tr.body.uplinks), tr.text.slice(0, 80));
   const rr = (tr.body.routes || [])[0] || {};
   ok("路由含去程/回程/原因", Array.isArray(rr.hops) && Array.isArray(rr.returnHops) && !!rr.reason, JSON.stringify(rr).slice(0, 160));
 
