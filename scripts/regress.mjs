@@ -245,6 +245,13 @@ try {
   ok("重复部署不会新增设备", same === 1, same);
 
   // ---- 回归 36：主备高可用（B 方案）+ DDNS ----
+  const ov = await req("/api/overview");
+  ok("概览带全功能体检", ov.status === 200 && Array.isArray(ov.body.checks) && ov.body.checks.length >= 8, ov.text.slice(0, 120));
+
+  const tr = await req("/api/traffic");
+  const rr = (tr.body.routes || [])[0] || {};
+  ok("路由含去程/回程/原因", Array.isArray(rr.hops) && Array.isArray(rr.returnHops) && !!rr.reason, JSON.stringify(rr).slice(0, 160));
+
   const ha = await req("/api/standby");
   ok("主备状态接口可用", ha.status === 200 && typeof ha.body.enabled === "boolean", ha.text.slice(0, 120));
 

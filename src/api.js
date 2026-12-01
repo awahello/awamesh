@@ -63,6 +63,64 @@ function overview(devices) {
   };
 }
 
+/** 全功能体检：每条给 ok / warn / bad + 一句人话，概览页直接用 */
+export function healthChecks(devices, req) {
+  const out = [];
+  const add = (key, name, level, detail) => out.push({ key, name, level, detail });
+  const live = (devices || []).filter(d => !d.revoked_at);
+  const online = live.filter(d => d.online);
+  add("nodes", "节点",
+    live.length === 0 ? "warn" : (online.length === live.length ? "ok" : (online.length ? "warn" : "bad")),
+    `${online.length}/${live.length} 在线`);
+
+  let managed = false;
+  try { managed = isManaged(); } catch { /* ignore */ }
+  add("wg", "控制台 WireGuard", managed && setting("wg_server_pub") ? "ok" : "warn",
+    managed ? (setting("wg_server_pub") ? "接口已托管，可作为默认服务端" : "密钥还没生成") : "未托管（只跑面板）");
+
+  const relays = db.prepare("SELECT * FROM relays WHERE enabled = 1").all();
+  const relayReady = relays.filter(r => r.borrow_ready && r.borrow_port).length;
+  add("relay", "中继入口",
+    relays.length === 0 ? "warn" : (relayReady ? "ok" : "bad"),
+    relays.length ? `${relayReady}/${relays.length} 可用` : "未配置（可选，用于接入）");
+
+  const hubs = live.filter(d => String(d.roles || "").includes("hub"));
+  const hubReady = hubs.filter(d => d.endpoint).length;
+  add("hub", "Hub（第二服务端）",
+    hubs.length === 0 ? "warn" : (hubReady ? "ok" : "bad"),
+    hubs.length ? `${hubReady}/${hubs.length} 有公网地址` : "未配置：控制台挂掉后数据面会中断");
+
+  const tunnels = db.prepare("SELECT * FROM tunnels").all().filter(t => t.source === "awamesh");
+  const tunOk = tunnels.filter(t => t.health === "ok").length;
+  add("tunnel", "Cloudflare 隧道",
+    tunnels.length === 0 ? "warn" : (tunOk === tunnels.length ? "ok" : "warn"),
+    tunnels.length ? `${tunOk}/${tunnels.length} 健康` : "还没有发布入口");
+
+  let ps = { running: false, port: 0 };
+  try { ps = proxyStatus() || ps; } catch { /* ignore */ }
+  const sites = listSites();
+  add("proxy", "聚合入口",
+    ps.running ? "ok" : (sites.length ? "bad" : "warn"),
+    ps.running ? `监听 :${ps.port}，${sites.length} 个站点` : "未启动");
+
+  const sbIp = setting("standby_ip");
+  const sbLast = Number(setting("standby_last") || 0);
+  const sbFresh = sbLast && (now() - sbLast < 300);
+  add("standby", "备机",
+    sbIp ? (sbFresh ? "ok" : "warn") : "warn",
+    sbIp ? `${sbIp}，心跳 ${Math.max(0, Math.round((now() - sbLast) / 60))} 分钟前` : "未配置（可选，用于自动接管）");
+
+  const dd = ddnsStatus();
+  add("ddns", "动态 IP（DDNS）",
+    !dd.enabled ? "warn" : (dd.ip ? "ok" : "warn"),
+    dd.enabled ? (dd.ip ? `已更新到 ${dd.ip}` : "已开启，但还没成功取到公网 IP") : "未开启");
+
+  add("cf", "Cloudflare", cfReady() ? "ok" : "warn",
+    cfReady() ? "Token 可用" : "未配置（DNS / 隧道 / 清缓存不可用）");
+
+  return out;
+}
+
 function groupByTag(devices) {
   const map = new Map();
   for (const d of devices) {
@@ -689,25 +747,36 @@ export async function trafficSnapshot(hostHeader = "") {
         hops.push({ name: to.name, ip: to.meshIp, kind: "dst" });
       }
       const method = direct ? "直连" : (from.up === "derp" || to.up === "derp" ? "Tailscale" : "经控制台");
+      const returnHops = hops.slice().reverse().map(h => ({
+        ...h,
+        kind: h.kind === "src" ? "dst" : h.kind === "dst" ? "src" : h.kind,
+      }));
+      const reason = direct
+        ? "两端都能直连，包不经任何中间节点"
+        : (from.up === "relay" || to.up === "relay"
+          ? "有一端是经中继接入的，回程要由控制台统一 SNAT 才认得路"
+          : "固定策略：节点只跟控制台建对端，包由控制台转发并 SNAT");
       routeRows.push({
         from: from.name, fromIp: from.meshIp, to: to.name, toIp: to.meshIp,
         cidr: `${to.meshIp || "?"}/32`, nextHop: direct ? to.meshIp : "控制台",
-        method, hops,
+        method, hops, returnHops, reason,
       });
     }
     // 对方发布的 LAN 网段：一律经控制台（由网关那一侧再 NAT）
     for (const to of links) {
       if (to.id === from.id) continue;
       for (const c of to.routes) {
+        const hopsLan = [
+          { name: from.name, ip: from.meshIp, kind: "src" },
+          { name: "控制台", ip: "10.88.0.1", kind: "hub" },
+          { name: to.name + "（网关）", ip: to.meshIp, kind: "gateway" },
+          { name: c, kind: "lan" },
+        ];
         routeRows.push({
           from: from.name, fromIp: from.meshIp, to: to.name, toIp: to.meshIp, cidr: c,
-          nextHop: "控制台", method: "经控制台",
-          hops: [
-            { name: from.name, ip: from.meshIp, kind: "src" },
-            { name: "控制台", ip: "10.88.0.1", kind: "hub" },
-            { name: to.name + "（网关）", ip: to.meshIp, kind: "gateway" },
-            { name: c, kind: "lan" },
-          ],
+          nextHop: "控制台", method: "经控制台", hops: hopsLan,
+          returnHops: hopsLan.slice().reverse().map(h => ({ ...h, kind: h.kind === "src" ? "dst" : h.kind === "dst" ? "src" : h.kind })),
+          reason: "对方把内网网段发布进了 mesh，最后一段由网关自己做 NAT",
         });
       }
     }
@@ -2585,6 +2654,7 @@ export async function api(req, res, url, body) {
     devices = devices || ovCache || [];
     return {
       ...overview(devices),
+      checks: healthChecks(devices, req),
       groups: groupByTag(devices),
       events: listEvents(8),
       relaysList: listRelays(),

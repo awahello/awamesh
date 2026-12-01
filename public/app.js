@@ -210,53 +210,68 @@ function mockBanner() {
 async function viewOverview(main, silent) {
   const d = await api("/api/overview");
   S.data.overview = d;
+  const checks = d.checks || [];
+  const nBad = checks.filter(c => c.level === "bad").length;
+  const nWarn = checks.filter(c => c.level === "warn").length;
+  const overall = nBad
+    ? { cls: "bad", t: "服务异常", s: `${nBad} 项异常 · ${nWarn} 项注意` }
+    : nWarn
+      ? { cls: "warn", t: "可用，有待完善", s: `${nWarn} 项注意（多为未配置的可选项）` }
+      : { cls: "ok", t: "全部正常", s: `${checks.length} 项检查全部通过` };
   const html = `
     <div class="head">
-      <div><h1>概览</h1><div class="sub">${d.devices.total} 台设备 · ${d.devices.online} 在线 · ${d.relays} 个中继 · ${d.tunnels.total} 条隧道${S.backend === "mock" ? " · 演示数据" : ""}</div></div>
+      <div><h1>概览</h1><div class="sub">${d.devices.total} 台设备 · ${d.devices.online} 在线 · ${d.relays} 个中继 · ${d.tunnels.total} 条隧道</div></div>
       <div class="head-actions">
-        <button class="btn" data-act="gc">清理悬空规则</button>
         <button class="btn" data-act="refresh">刷新</button>
         <button class="btn primary" data-act="join">添加设备</button>
       </div>
     </div>
-    <div class="grid c4" style="margin-bottom:14px">
-      <div class="kpi"><div class="l">在线设备</div><div class="v">${d.devices.online}<small> / ${d.devices.total}</small></div></div>
-      <div class="kpi"><div class="l">本月中继流量</div><div class="v">${fmtGb(d.usedGb)}</div></div>
-      <div class="kpi"><div class="l">直连占比</div><div class="v">${d.directRatio}<small>%</small></div></div>
-      <div class="kpi"><div class="l">隧道健康${d.tunnels.external ? `（另有 ${d.tunnels.external} 条外部）` : ""}</div><div class="v">${d.tunnels.ok}<small> / ${d.tunnels.total}</small></div></div>
+
+    <div class="banner ${overall.cls}">
+      <span class="dot ${overall.cls}"></span>
+      <b>${overall.t}</b>
+      <span class="muted">${overall.s}</span>
     </div>
+
+    <div class="card" style="margin-bottom:12px">
+      <div class="card-h"><b>功能体检</b><span>红=影响使用，黄=未配置/待完善，绿=正常</span></div>
+      <div class="rows checks">
+        ${checks.map(c => `
+          <div class="row">
+            <span class="cell"><span class="dot ${c.level === "ok" ? "ok" : c.level === "bad" ? "bad" : "warn"}"></span> ${esc(c.name)}</span>
+            <span class="cell muted" style="white-space:normal">${esc(c.detail)}</span>
+            <span class="cell"><span class="tag ${c.level === "ok" ? "ok" : c.level === "bad" ? "bad" : "warn"}">${c.level === "ok" ? "正常" : c.level === "bad" ? "异常" : "注意"}</span></span>
+          </div>`).join("") || `<div class="empty">还没有检查项</div>`}
+      </div>
+    </div>
+
+    <div class="grid c4" style="margin-bottom:12px">
+      <div class="kpi"><div class="l">在线设备</div><div class="v">${d.devices.online}<small> / ${d.devices.total}</small></div></div>
+      <div class="kpi"><div class="l">经中继转发</div><div class="v">${d.devices.relay}<small> 台</small></div></div>
+      <div class="kpi"><div class="l">直连占比</div><div class="v">${d.directRatio}<small>%</small></div></div>
+      <div class="kpi"><div class="l">隧道健康</div><div class="v">${d.tunnels.ok}<small> / ${d.tunnels.total}</small></div></div>
+    </div>
+
     <div class="grid c2">
       <div class="card">
-        <div class="card-h"><b>网络</b><span>${esc(d.meshCidr)}</span></div>
+        <div class="card-h"><b>设备分组</b><span>${esc(d.meshCidr)}</span></div>
         <div class="rows">
-          ${d.groups.slice(0, 6).map(g => `
+          ${d.groups.slice(0, 8).map(g => `
             <div class="row" style="grid-template-columns:10px 1fr auto">
               <span class="dot ${g.online === g.total ? "ok" : "warn"}"></span>
               <div class="cell"><b>${esc(g.tag)}</b><div class="dim" style="font-size:11px">${g.online}/${g.total} 在线</div></div>
               <div class="muted" style="font-size:12px">${g.total} 台</div>
             </div>`).join("") || `<div class="empty">暂无分组</div>`}
         </div>
-        <div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
-          <div class="dim" style="font-size:11px;margin-bottom:6px">实时事件</div>
-          ${d.events.slice(0, 4).map(e => `<div class="muted" style="font-size:12px">${fmtTime(e.created_at)} · ${esc(e.message)}</div>`).join("") || `<div class="empty">暂无事件</div>`}
-        </div>
       </div>
       <div class="card">
-        <div class="card-h"><b>中继与隧道</b><span>${d.relays} + ${d.tunnels.total}</span></div>
-        <div class="dim" style="font-size:11px;margin-bottom:8px">中继流量</div>
-        ${(d.relaysList || []).slice(0, 3).map(r => `
-          <div style="margin-bottom:9px">
-            <div style="display:flex;justify-content:space-between;font-size:12px"><span>${esc(r.device_id ? r.name.replace(/\s*·\s*中继$/, "") : (r.region || r.name))}</span><span class="muted">${!r.used_gb && !r.quota_gb ? "—" : fmtGb(r.used_gb) + (r.quota_gb ? " / " + fmtGb(r.quota_gb) : "")}</span></div>
-            <div class="bar" style="margin-top:4px"><i style="width:${r.quota_gb ? Math.min(100, Math.round(r.used_gb / r.quota_gb * 100)) : 5}%"></i></div>
-          </div>`).join("") || `<div class="empty">尚未加载</div>`}
-        <div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
-          <div class="dim" style="font-size:11px;margin-bottom:6px">隧道</div>
-          ${(d.tunnelsList || []).slice(0, 4).map(t => `
-            <div style="display:flex;align-items:center;gap:7px;font-size:12px;margin-bottom:6px">
-              <span class="dot ${t.source !== "awamesh" ? "off" : t.health === "ok" ? "ok" : "bad"}"></span>
-              <span class="cell" style="flex:1">${esc(t.hostname)}${t.source !== "awamesh" ? ' <span class="tag">外部</span>' : ""}</span>
-              <span class="muted mono" style="font-size:11px">${esc(t.backend)}</span>
-            </div>`).join("") || `<div class="empty">尚未加载</div>`}
+        <div class="card-h"><b>最近事件</b><span>链路相关变化</span></div>
+        <div class="rows">
+          ${d.events.slice(0, 8).map(e => `
+            <div class="row" style="grid-template-columns:84px 1fr">
+              <span class="cell dim">${fmtTime(e.created_at)}</span>
+              <span class="cell muted" style="white-space:normal">${esc(e.message)}</span>
+            </div>`).join("") || `<div class="empty">暂无事件</div>`}
         </div>
       </div>
     </div>`;
@@ -352,12 +367,22 @@ async function viewTraffic(main) {
       <div class="rows traffic-routes">
         <div class="row head"><span>从</span><span>目标网段</span><span>实际路径</span><span>方式</span></div>
         ${routes.map(r => `
-          <div class="row">
-            <span class="cell">${esc(r.from)}</span>
-            <span class="cell mono">${esc(r.cidr)}</span>
-            <span class="cell chain">${hopChain(r.hops)}</span>
-            <span class="cell">${methodTag(r.method)}</span>
-          </div>`).join("") || `<div class="empty">没有跨节点路由</div>`}
+          <details class="row route">
+            <summary>
+              <span class="cell">${esc(r.from)}</span>
+              <span class="cell mono">${esc(r.cidr)}</span>
+              <span class="cell chain">${hopChain(r.hops)}</span>
+              <span class="cell">${methodTag(r.method)}</span>
+            </summary>
+            <div class="detail">
+              <div class="k">去程（${esc(r.from)} → ${esc(r.to)}）</div>
+              <div class="chain">${hopChain(r.hops)}</div>
+              <div class="k">回程（${esc(r.to)} → ${esc(r.from)}）</div>
+              <div class="chain">${hopChain(r.returnHops || [])}</div>
+              <div class="k">为什么走这条</div>
+              <div class="muted" style="font-size:12px">${esc(r.reason || "")}</div>
+            </div>
+          </details>`).join("") || `<div class="empty">没有跨节点路由</div>`}
       </div>
     </div>
 
@@ -2204,9 +2229,13 @@ async function viewSettings(main) {
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">跟随切换的域名</span><span class="mono">${esc((ha.names || []).join(", ") || "未设置")}</span></div>
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">Cloudflare</span><span class="mono">${ha.cfReady ? "已配置" : "未配置（备机无法切 DNS）"}</span></div>
            </div>` : ""}
-          <label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;margin:8px 0 6px">
-            <input type="checkbox" id="haNever" ${ha && ha.neverFailback ? "checked" : ""}> 永不回切（接管后保持为主控，之后可由新主控继续生成下一台备机）
-          </label>
+          ${ha && ha.isStandby && ha.active
+            ? (ha.neverFailback
+              ? `<div class="dim" style="font-size:11px;margin:8px 0 6px">已转正：本机现在是主控，不再需要「永不回切」。</div>`
+              : `<label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;margin:8px 0 6px">
+                   <input type="checkbox" id="haNever"> 永不回切（转正后本机永久成为主控，主控恢复也不交还）
+                 </label>`)
+            : ""}
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn primary" id="autoSetup">一键自动配置</button>
             ${ha && ha.canIssue === false
@@ -2749,10 +2778,14 @@ async function viewSettings(main) {
 
   const haNever = main.querySelector("#haNever");
   if (haNever) haNever.onchange = async () => {
+    if (!haNever.checked) return;
+    const ok = confirm("确定要「永不回切」吗？\n\n确认后：本机将永久成为主控，原主控恢复也不会交还；\n之后可在本机继续生成下一台备机。\n\n此操作会影响切换行为，请再次确认。");
+    if (!ok) { haNever.checked = false; return; }
     try {
-      await api("/api/standby/never-failback", { method: "POST", body: JSON.stringify({ enabled: haNever.checked }) });
-      toast(haNever.checked ? "已设为永不回切：接管后保持主控" : "已恢复默认：主控恢复后自动回切");
-    } catch (e) { toast(e.message, true); haNever.checked = !haNever.checked; }
+      await api("/api/standby/never-failback", { method: "POST", body: JSON.stringify({ enabled: true }) });
+      toast("已转正：本机永久为主控");
+      renderView();
+    } catch (e) { toast(e.message, true); haNever.checked = false; }
   };
 
   const haRot = main.querySelector("#haRotate");
