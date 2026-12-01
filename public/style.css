@@ -73,6 +73,12 @@ a { color: var(--info); text-decoration: none; }
 .brand { display: flex; align-items: center; gap: 8px; margin: 0 4px 18px; }
 .brand svg { width: 20px; height: 20px; }
 .brand b { font-weight: 500; font-size: 14px; letter-spacing: -0.2px; }
+.role-tag {
+  margin-left: auto; font-size: 10px; padding: 1px 6px; border-radius: 5px;
+  border: 1px solid var(--line-strong); color: var(--text-3);
+}
+.role-tag.main { border-color: var(--ok); color: var(--ok); }
+.role-tag.on { border-color: var(--warn); color: var(--warn); }
 
 .nav-item {
   display: flex; align-items: center; gap: 8px;

@@ -390,6 +390,11 @@ const server = http.createServer(async (req, res) => {
         authed: authed(req),
         version: cfg.version,
         backend: backend().name,
+        role: process.env.AWA_STANDBY === "1" ? "standby" : "primary",
+        standbyActive: process.env.AWA_STANDBY === "1" && (() => {
+          try { return fs.existsSync(`${cfg.dataDir}/standby-active`); } catch { return false; }
+        })(),
+        neverFailback: setting("standby_never_failback") === "1",
         needsLogin: true,
       });
     }
@@ -553,6 +558,15 @@ const server = http.createServer(async (req, res) => {
         `if [ "$FWD" = 1 ] && command -v iptables >/dev/null 2>&1; then`,
         `  iptables -C FORWARD -i "$IFACE" -o "$IFACE" -j ACCEPT 2>/dev/null || iptables -I FORWARD -i "$IFACE" -o "$IFACE" -j ACCEPT 2>/dev/null || true`,
         `fi`,
+      ];
+      if (roles.includes("hub")) {
+        const mesh = String(cfg.meshCidr || "10.88.0.0/24");
+        lines.push(`# hub 当第二服务端：节点之间在它这里做 SNAT，回包只认 hub`,);
+        lines.push(`if command -v iptables >/dev/null 2>&1; then`);
+        lines.push(`  iptables -t nat -C POSTROUTING -o "$IFACE" -s ${mesh} -d ${mesh} -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -o "$IFACE" -s ${mesh} -d ${mesh} -j MASQUERADE 2>/dev/null || true`);
+        lines.push(`fi`);
+      }
+      lines.push(
         "# 自愈：连续 3 轮没有任何握手就重启接口（多数情况一下就恢复）",
         "HS=$(wg show \"$IFACE\" latest-handshakes 2>/dev/null | awk '{if ($2+0 > 0) n++} END {print n+0}')",
         "if [ \"${HS:-0}\" = \"0\" ]; then",
@@ -565,8 +579,7 @@ const server = http.createServer(async (req, res) => {
         "  fi",
         "else",
         "  echo 0 > /tmp/awa.nohs",
-        "fi",
-      ];
+        "fi");
       for (const x of data.peers) {
         const ep = x.endpoint && x.endpoint !== "-" ? `endpoint ${q(x.endpoint)} ` : "";
         lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} allowed-ips ${q(x.allowed)} ${ep}persistent-keepalive 25 2>/dev/null || true`);
@@ -579,6 +592,36 @@ const server = http.createServer(async (req, res) => {
         lines.push(`  for p in $(wg show "$IFACE" peers 2>/dev/null); do`);
         lines.push(`    case " $KEEP " in *" $p "*) ;; *) wg set "$IFACE" peer "$p" remove 2>/dev/null || true ;; esac`);
         lines.push(`  done`);
+        lines.push(`fi`);
+      }
+      // 控制台失联 → 自动切到备用入口（hub）；恢复且 HTTP 健康 → 切回
+      const fb = data.self && data.self.fallback;
+      if (fb && fb.publicKey && fb.endpoint) {
+        const con = (data.peers || []).find(x => x.name === "控制台") || {};
+        lines.push(`FBPUB='${String(fb.publicKey).replace(/'/g, "'\\''")}'`);
+        lines.push(`FBEP='${String(fb.endpoint).replace(/'/g, "'\\''")}'`);
+        lines.push(`FBALLOW='${String(fb.allowed || "").replace(/'/g, "'\\''")}'`);
+        lines.push(`CONPUB='${String(con.publicKey || "").replace(/'/g, "'\\''")}'`);
+        lines.push(`CONEP='${String(con.endpoint || "").replace(/'/g, "'\\''")}'`);
+        lines.push(`CONALLOW='${String(con.allowed || "").replace(/'/g, "'\\''")}'`);
+        lines.push(`HEALTH='${String((data.self && data.self.healthUrl) || "").replace(/'/g, "'\\''")}'`);
+        lines.push(`if [ -n "$FBPUB" ] && [ -n "$FBEP" ] && [ -n "$CONPUB" ]; then`);
+        lines.push(`  NOW=$(date +%s)`);
+        lines.push(`  HS=$(wg show "$IFACE" latest-handshakes 2>/dev/null | awk -v k="$CONPUB" '$1==k{print $2}')`);
+        lines.push(`  HASFB=0; wg show "$IFACE" peers 2>/dev/null | grep -qx "$FBPUB" && HASFB=1`);
+        lines.push(`  if [ "$HASFB" = "0" ]; then`);
+        lines.push(`    if [ -z "$HS" ] || [ "$HS" = "0" ] || [ $((NOW-HS)) -gt 300 ]; then`);
+        lines.push(`      wg set "$IFACE" peer "$CONPUB" remove 2>/dev/null || true`);
+        lines.push(`      wg set "$IFACE" peer "$FBPUB" allowed-ips "$FBALLOW" endpoint "$FBEP" persistent-keepalive 25 2>/dev/null || true`);
+        lines.push(`      echo "$(date) 控制台失联，已切备用入口 $FBEP" >> /var/log/awa-peers.log 2>/dev/null || true`);
+        lines.push(`    fi`);
+        lines.push(`  else`);
+        lines.push(`    if [ -n "$HEALTH" ] && curl -fsS --max-time 4 "$HEALTH" >/dev/null 2>&1; then`);
+        lines.push(`      wg set "$IFACE" peer "$FBPUB" remove 2>/dev/null || true`);
+        lines.push(`      wg set "$IFACE" peer "$CONPUB" allowed-ips "$CONALLOW" endpoint "$CONEP" persistent-keepalive 25 2>/dev/null || true`);
+        lines.push(`      echo "$(date) 控制台恢复，已切回" >> /var/log/awa-peers.log 2>/dev/null || true`);
+        lines.push(`    fi`);
+        lines.push(`  fi`);
         lines.push(`fi`);
       }
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
@@ -641,8 +684,16 @@ const server = http.createServer(async (req, res) => {
     if (p === "/standby.sh") {
       const key = url.searchParams.get("key") || "";
       if (!standbyKeyOk(key)) return json(res, 401, { error: "备用凭据无效" });
+      let body = "";
+      try {
+        body = await standbyScript(req);
+      } catch (e) {
+        // 让 `curl | sh` 得到一条注释而不是一堆 JSON 语法错误
+        res.writeHead(400, { "Content-Type": "text/x-shellscript; charset=utf-8", "Cache-Control": "no-store" });
+        return res.end(`# ${String(e.message || "无法生成备机脚本").replace(/\n/g, " ")}\necho "备机脚本未生成：${String(e.message || "").replace(/"/g, "")}" >&2\nexit 1\n`);
+      }
       res.writeHead(200, { "Content-Type": "text/x-shellscript; charset=utf-8", "Cache-Control": "no-store" });
-      return res.end(await standbyScript(req));
+      return res.end(body);
     }
 
     if (p === "/join.sh") {

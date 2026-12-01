@@ -45,6 +45,10 @@ try {
   const pw = fs.readFileSync(path.join(DIR, "initial-admin.txt"), "utf8").split("\n")[1].trim();
   await req("/api/login", { method: "POST", body: JSON.stringify({ secret: pw }) });
 
+  // ---- 回归 0：角色标识 ----
+  const boot = await req("/api/bootstrap");
+  ok("bootstrap 标明主控/备机角色", boot.status === 200 && boot.body.role === "primary" && boot.body.standbyActive === false, boot.text.slice(0, 120));
+
   // ---- 回归 1：state 必须是可执行的 shell 脚本（0.28.0）----
   await req("/api/devices", { method: "POST", body: JSON.stringify({ name: "peerA" }) }); // 先有个对端
   const d1 = await req("/api/devices", { method: "POST", body: JSON.stringify({ name: "r1" }) });
@@ -259,6 +263,7 @@ try {
     ok("脚本用引号 heredoc（运行期变量不被提前展开）", sh.includes("<<'AGENT'") && sh.includes(". /opt/awamesh-standby/agent.env"));
     ok("切 DNS 时强制灰云", /proxied/.test(sh) && /proxied[^\n]*false/.test(sh));
     ok("备机标记为 standby（不参与 DDNS）", /AWA_STANDBY=1/.test(sh));
+    ok("回切前会查询永不回切开关", /api\/standby\/agent\?token=\$TOKEN/.test(sh));
   } else {
     ok("备机脚本可下载", false);
   }
@@ -270,6 +275,11 @@ try {
   ok("DDNS 配置可保存", dd.status === 200 && dd.body.enabled === true && dd.body.names === "mesh.example.com", dd.text.slice(0, 120));
   const dd2 = await req("/api/ddns/config", { method: "POST", body: JSON.stringify({ enabled: false }) });
   ok("DDNS 可关闭", dd2.body.enabled === false);
+
+  const nf1 = await req("/api/standby/never-failback", { method: "POST", body: JSON.stringify({ enabled: true }) });
+  const st1 = await req("/api/standby");
+  ok("永不回切开关可保存并回显", nf1.status === 200 && st1.body.neverFailback === true, st1.text.slice(0, 120));
+  await req("/api/standby/never-failback", { method: "POST", body: JSON.stringify({ enabled: false }) });
 
   const as = await req("/api/auto/setup", { method: "POST", body: "{}" });
   ok("一键配置在条件不足时给出可读错误", as.status === 400 && /Cloudflare|域名/.test(as.body.error || ""), as.text.slice(0, 120));

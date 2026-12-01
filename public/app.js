@@ -127,7 +127,13 @@ function render() {
   app.innerHTML = `
     <div class="shell">
       <aside class="side" id="side">
-        <div class="brand">${logo(20)}<b>awamesh</b></div>
+        <div class="brand">${logo(20)}<b>awamesh</b>
+          ${S.role !== "standby"
+            ? `<span class="role-tag main">主控</span>`
+            : (S.standbyActive
+              ? `<span class="role-tag ${S.neverFailback ? "main" : "on"}">${S.neverFailback ? "主控·已转正" : "已接管"}</span>`
+              : `<span class="role-tag">备机</span>`)}
+        </div>
         ${navHtml()}
         <div class="side-foot">v${esc(S.version)} · ${esc(S.backend)}${S.backend === "mock" ? `<br><span style="color:var(--warn)">演示数据</span>` : ""}<br><a href="#" data-act="logout">退出登录</a><div class="copy">© <a href="https://www.akkdiy.cn" target="_blank" rel="noopener noreferrer">www.akkdiy.cn</a></div></div>
       </aside>
@@ -143,7 +149,13 @@ function renderLogin() {
   app.innerHTML = `
     <div class="login-wrap">
       <form class="login" id="loginForm">
-        <div class="brand">${logo(20)}<b>awamesh</b></div>
+        <div class="brand">${logo(20)}<b>awamesh</b>
+          ${S.role !== "standby"
+            ? `<span class="role-tag main">主控</span>`
+            : (S.standbyActive
+              ? `<span class="role-tag ${S.neverFailback ? "main" : "on"}">${S.neverFailback ? "主控·已转正" : "已接管"}</span>`
+              : `<span class="role-tag">备机</span>`)}
+        </div>
         <p class="hint">自托管组网控制台 · 请输入后台口令</p>
         <input id="secret" placeholder="后台口令" autofocus>
         <div class="err" id="err"></div>
@@ -2192,10 +2204,15 @@ async function viewSettings(main) {
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">跟随切换的域名</span><span class="mono">${esc((ha.names || []).join(", ") || "未设置")}</span></div>
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">Cloudflare</span><span class="mono">${ha.cfReady ? "已配置" : "未配置（备机无法切 DNS）"}</span></div>
            </div>` : ""}
+          <label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;margin:8px 0 6px">
+            <input type="checkbox" id="haNever" ${ha && ha.neverFailback ? "checked" : ""}> 永不回切（接管后保持为主控，之后可由新主控继续生成下一台备机）
+          </label>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn primary" id="autoSetup">一键自动配置</button>
-            <button class="btn" id="haCmd">生成备机安装命令</button>
-            ${ha && ha.enabled ? `<button class="btn danger" id="haRotate">重置备机凭据</button>` : ""}
+            ${ha && ha.canIssue === false
+              ? `<span class="dim" style="font-size:11px;line-height:2">备机不能生成下一台：先让它接管并勾选「永不回切」转正</span>`
+              : `<button class="btn" id="haCmd">生成备机安装命令</button>`}
+            ${ha && ha.enabled && ha.canIssue !== false ? `<button class="btn danger" id="haRotate">重置备机凭据</button>` : ""}
           </div>
         </div>
         <div id="haOut"></div>
@@ -2728,6 +2745,14 @@ async function viewSettings(main) {
       renderView();
     } catch (e) { toast(e.message, true); }
     finally { haDns.disabled = false; }
+  };
+
+  const haNever = main.querySelector("#haNever");
+  if (haNever) haNever.onchange = async () => {
+    try {
+      await api("/api/standby/never-failback", { method: "POST", body: JSON.stringify({ enabled: haNever.checked }) });
+      toast(haNever.checked ? "已设为永不回切：接管后保持主控" : "已恢复默认：主控恢复后自动回切");
+    } catch (e) { toast(e.message, true); haNever.checked = !haNever.checked; }
   };
 
   const haRot = main.querySelector("#haRotate");
@@ -3388,6 +3413,9 @@ function openAddTunnel() {
     S.authed = !!b.authed;
     S.version = b.version || "0.1.0";
     S.backend = b.backend || "mock";
+    S.role = b.role || "primary";
+    S.standbyActive = !!b.standbyActive;
+    S.neverFailback = !!b.neverFailback;
   } catch {
     S.authed = false;
   }

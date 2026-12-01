@@ -236,6 +236,7 @@ export async function peersForNode(nodeToken, hostHeader) {
   // 其余节点由 hub 转发；hub 自己则保留所有节点，负责转发。
   const hubDev = self.hub_id ? db.prepare("SELECT * FROM devices WHERE id = ? AND revoked_at IS NULL").get(self.hub_id) : null;
 
+  const isHubSelf = String(self.roles || "").includes("hub");
   const peers = rows
     .filter(r => {
       if (r.id === self.id) return false;
@@ -267,8 +268,8 @@ export async function peersForNode(nodeToken, hostHeader) {
           ? [meshNet, ...splitRoutes(r.routes)].filter(Boolean).join(",")
           : allowedFor(r),
         routes: splitRoutes(r.routes),
-        // 直连可信就用直连地址，否则统一指向控制台（由它转发）
-        endpoint: direct || hubEndpoint || "",
+        // hub 设备是"第二服务端"：它必须能直连到每个节点，否则转发绕回控制台，控制台一挂就断
+        endpoint: isHubSelf ? (liveEp.get(r.public_key) || dbEp || "") : (direct || hubEndpoint || ""),
       };
     });
 
@@ -280,6 +281,11 @@ export async function peersForNode(nodeToken, hostHeader) {
     const routes = db.prepare("SELECT routes FROM devices WHERE revoked_at IS NULL AND IFNULL(routes,'') != ''").all()
       .flatMap(r => splitRoutes(r.routes));
     const allowed = [cfg.meshCidr || "10.88.0.0/24", ...new Set(routes)].join(",");
+    const fb = db.prepare(`SELECT d.name, d.endpoint, d.wg_port, p.public_key
+      FROM devices d JOIN wg_peers p ON p.device_id = d.id
+      WHERE d.revoked_at IS NULL AND IFNULL(d.roles,'') LIKE '%hub%'
+        AND IFNULL(d.endpoint,'') != '' AND IFNULL(p.public_key,'') != ''
+      ORDER BY d.name LIMIT 1`).get();
     return {
       self: {
         name: self.name,
@@ -287,6 +293,14 @@ export async function peersForNode(nodeToken, hostHeader) {
         endpoint: self.endpoint || "",
         roles: String(self.roles || "node").split(",").filter(Boolean),
         routes: splitRoutes(self.routes),
+        // 节点侧守护用：控制台健康检查地址 + 备用入口（hub）
+        healthUrl: `${publicBase({ headers: { host: hostHeader } })}/api/health`,
+        fallback: fb ? {
+          name: fb.name,
+          publicKey: fb.public_key,
+          endpoint: fb.endpoint.includes(":") ? fb.endpoint : `${fb.endpoint}:${fb.wg_port || 51820}`,
+          allowed,
+        } : null,
       },
       peers: [{
         name: "控制台",
@@ -1839,7 +1853,17 @@ async function currentDnsIp(name) {
  * 备机常驻热备：容器开着、每分钟从主控拉 bundle；主控挂了它改 DNS 接管；
  * 主控恢复后它先把数据推回主控，再改回 DNS。
  */
+/** 只有「主控」或「已接管且永不回切」的实例，才允许生成下一台备机的安装命令 */
+function canIssueStandby() {
+  if (process.env.AWA_STANDBY !== "1") return true;                 // 主控
+  const active = fs.existsSync(`${cfg.dataDir}/standby-active`);    // 正在接管
+  return active && setting("standby_never_failback") === "1";       // 已转正
+}
+
 export async function standbyScript(req) {
+  if (!canIssueStandby()) {
+    throw Object.assign(new Error("当前是备机：要先生效接管并勾选「永不回切」，才能生成下一台备机"), { status: 400 });
+  }
   const host = String(req?.headers?.host || "");
   const panel = publicBase({ headers: { host } });
   const token = standbyToken();
@@ -1911,6 +1935,7 @@ export async function standbyScript(req) {
   L.push("set -u");
   L.push(". /opt/awamesh-standby/agent.env");
   L.push(`DIR=/opt/awamesh-standby`);
+  L.push(`AUTO_FAILBACK=1`);
   L.push(`MISS=/tmp/awa-standby.miss`);
   L.push(`HIT=/tmp/awa-standby.hit`);
   L.push("");
@@ -1945,10 +1970,12 @@ export async function standbyScript(req) {
   L.push('  if [ "$DNS_OK" = 1 ] && [ -n "$ME" ] && [ "$CUR" = "$ME" ]; then');
   L.push("    # 我正在接管：不能先拉主控数据，否则会覆盖接管期间产生的新数据");
   L.push('    H=$(( $(cat "$HIT" 2>/dev/null || echo 0) + 1 )); echo "$H" > "$HIT"');
-  L.push('    if [ "$H" -ge 3 ]; then');
+  L.push('    NF=0; curl -fsS --max-time 4 "http://127.0.0.1:18443/api/standby/agent?token=$TOKEN" 2>/dev/null | grep -q "\\"neverFailback\\":true" && NF=1');
+  L.push('    if [ "$H" -ge 3 ] && [ "$NF" = "0" ] && [ "$AUTO_FAILBACK" = "1" ]; then');
   L.push('      log "主控恢复：回推数据并切回"');
   L.push('      curl -fsS --max-time 15 "http://127.0.0.1:18443/api/standby/bundle?token=$TOKEN" -o /tmp/awa.back.json 2>/dev/null && curl -fsS --max-time 20 -X POST "$PANEL/api/standby/apply?token=$TOKEN" -H "Content-Type: application/json" --data-binary @/tmp/awa.back.json >/dev/null 2>&1 || true');
   L.push('      [ -n "$A_IP" ] && flip "$A_IP" || true');
+  L.push('      rm -f "$DIR/data/standby-active" 2>/dev/null || true');
   L.push('      echo 0 > "$HIT"');
   L.push("    fi");
   L.push("  else");
@@ -1966,6 +1993,7 @@ export async function standbyScript(req) {
   L.push('    if [ "$DNS_OK" = 1 ] && [ -n "$ME" ] && [ "$CUR" != "$ME" ]; then');
   L.push('      log "主控不可用，接管：DNS -> $ME"');
   L.push('      flip "$ME" || true');
+  L.push('      touch "$DIR/data/standby-active" 2>/dev/null || true');
   L.push("    fi");
   L.push("  fi");
   L.push("fi");
@@ -2035,6 +2063,12 @@ export async function standbyApi(p, req, url, body) {
     if (keyChanged) addEvent("settings", "备机已同步主控配置（含 WG 服务端密钥）");
     return { ok: true, ...r };
   }
+  if (p === "/api/standby/agent" && req.method === "GET") {
+    return {
+      neverFailback: setting("standby_never_failback") === "1",
+      isStandby: process.env.AWA_STANDBY === "1",
+    };
+  }
   if (p === "/api/standby/beat" && req.method === "POST") {
     setting("standby_ip", String(body?.ip || ""));
     setting("standby_last", String(now()));
@@ -2055,6 +2089,11 @@ export function standbyStatus(req) {
     },
     names: standbyNames(String(req?.headers?.host || "")),
     cfReady: cfReady(),
+    neverFailback: setting("standby_never_failback") === "1",
+    isStandby: process.env.AWA_STANDBY === "1",
+    // 接管中：守护脚本切换 DNS 到本机时会落这个标记，切回时删除
+    active: process.env.AWA_STANDBY === "1" && fs.existsSync(`${cfg.dataDir}/standby-active`),
+    canIssue: canIssueStandby(),
     endpoint: (() => {
       const host = String(setting("wg_endpoint") || "").replace(/^\[/, "").split(":")[0];
       return { host, isIp: /^\d{1,3}(\.\d{1,3}){3}$/.test(host) };
@@ -2154,6 +2193,9 @@ export async function prepareStandbyDns() {
 
 /** 生成「复制到备机执行」的那条命令 */
 export function standbyCommand(req) {
+  if (!canIssueStandby()) {
+    throw Object.assign(new Error("当前是备机：要先生效接管并勾选「永不回切」，才能生成下一台备机"), { status: 400 });
+  }
   const base = publicBase({ headers: { host: String(req?.headers?.host || "") } });
   const token = standbyToken();
   return { command: `curl -fsSL '${base}/standby.sh?key=${token}' | sh`, url: `${base}/standby.sh?key=${token}` };
@@ -2546,6 +2588,12 @@ export async function api(req, res, url, body) {
   }
   if (url.pathname === "/api/auto/setup" && method === "POST") {
     return await autoSetup(req);
+  }
+  if (url.pathname === "/api/standby/never-failback" && method === "POST") {
+    const on = !!body?.enabled;
+    setting("standby_never_failback", on ? "1" : "0");
+    addEvent("settings", on ? "已设为永不回切（接管后保持主控）" : "已恢复默认：主控恢复后自动回切");
+    return { ok: true, neverFailback: on };
   }
   if (url.pathname === "/api/standby/rotate" && method === "POST") {
     standbyToken(true);
