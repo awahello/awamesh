@@ -393,6 +393,24 @@ export async function peersForNode(nodeToken, hostHeader) {
     const routes = db.prepare("SELECT routes FROM devices WHERE revoked_at IS NULL AND IFNULL(routes,'') != ''").all()
       .flatMap(r => splitRoutes(r.routes));
     const allowed = [cfg.meshCidr || "10.88.0.0/24", ...new Set(routes)].join(",");
+    const directPeers = [];
+    if (setting("p2p_direct") === "1") {
+      let health = {};
+      try { health = JSON.parse(self.peer_health || "{}"); } catch { /* ignore */ }
+      for (const r of rows) {
+        if (r.id === self.id || r.p2p === 0) continue;
+        const ep = liveEp.get(r.public_key)
+          || (r.endpoint ? (r.endpoint.includes(":") ? r.endpoint : `${r.endpoint}:${r.wg_port || 51820}`) : "");
+        if (!ep) continue;
+        if (hubHosts.has(hostOfEp(ep))) continue;              // 指向控制台的不算直连
+        if (Number(health[r.public_key] || 0) !== 1) continue;  // 上一轮没握上手就不加
+        directPeers.push({
+          name: r.name, address: r.mesh_ip, publicKey: r.public_key,
+          allowed: `${r.mesh_ip}/32`, routes: [], endpoint: ep, direct: true,
+        });
+      }
+    }
+
     const fb = db.prepare(`SELECT d.name, d.endpoint, d.wg_port, p.public_key
       FROM devices d JOIN wg_peers p ON p.device_id = d.id
       WHERE d.revoked_at IS NULL AND IFNULL(d.roles,'') LIKE '%hub%'
@@ -414,14 +432,18 @@ export async function peersForNode(nodeToken, hostHeader) {
           allowed,
         } : null,
       },
-      peers: [{
-        name: "控制台",
-        address: String(cfg.meshCidr || "10.88.0.0/24").replace(/\.\d+\/\d+$/, ".1"),
-        publicKey: serverPubOnly,
-        allowed,
-        routes: [],
-        endpoint: hubEndpoint || "",
-      }],
+      peers: [
+        {
+          name: "控制台",
+          address: String(cfg.meshCidr || "10.88.0.0/24").replace(/\.\d+\/\d+$/, ".1"),
+          publicKey: serverPubOnly,
+          allowed,
+          routes: [],
+          endpoint: hubEndpoint || "",
+        },
+        // 自动直连：上一轮握手成功的对端才加 /32，失败下一轮自动移除回落控制台
+        ...directPeers,
+      ],
     };
   }
 
@@ -2926,6 +2948,15 @@ export async function api(req, res, url, body) {
   }
   if (url.pathname === "/api/standby/prepare-dns" && method === "POST") {
     return await prepareStandbyDns();
+  }
+  if (url.pathname === "/api/p2p/direct" && method === "GET") {
+    return { enabled: setting("p2p_direct") === "1" };
+  }
+  if (url.pathname === "/api/p2p/direct" && method === "POST") {
+    const on = !!body?.enabled;
+    setting("p2p_direct", on ? "1" : "0");
+    addEvent("settings", on ? "已开启自动直连（失败自动回落控制台）" : "已关闭自动直连");
+    return { ok: true, enabled: on };
   }
   if (url.pathname === "/api/panel/tunnel" && method === "POST") {
     return await exposePanelViaTunnel(req);

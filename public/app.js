@@ -2239,6 +2239,7 @@ async function viewSettings(main) {
   const ts = await api("/api/ts/profile").catch(() => ({ enabled: false, hint: "", loginServer: "" }));
   const upd = await api("/api/update/check").catch(() => null);
   const ha = await api("/api/standby").catch(() => null);
+  const p2d = await api("/api/p2p/direct").catch(() => ({ enabled: false }));
   main.innerHTML = `
     <div class="head"><div><h1>设置</h1><div class="sub">只读信息 + 少量可改项</div></div></div>
     <div class="grid c2e">
@@ -2512,6 +2513,7 @@ async function viewSettings(main) {
           <button class="btn ${wg.mode === "custom" ? "primary" : ""}" data-mode="custom">自定义 · 中继 / OpenWrt / 端口映射</button>
           <button class="btn" id="wgCheck">检测连通性</button>
           <button class="btn" id="toggleP2P">${S.p2p ? "改回：全部经控制台（推荐）" : "开启 P2P 直连（仅同机房建议）"}</button>
+          <button class="btn ${p2d.enabled ? "primary" : ""}" id="toggleDirect">${p2d.enabled ? "自动直连：已开启（点此关闭）" : "开启自动直连（延迟最低）"}</button>
         </div>
         <div id="wgCheckOut"></div>
 
@@ -2747,6 +2749,15 @@ async function viewSettings(main) {
     if (!confirm("确认备机已经停止服务？否则两台会同时对外，数据可能不一致。")) return;
     try { await api("/api/standby/undemote", { method: "POST", body: "{}" }); location.reload(); }
     catch (e) { toast(e.message, true); }
+  };
+
+  const td = main.querySelector("#toggleDirect");
+  if (td) td.onclick = async () => {
+    try {
+      const r = await api("/api/p2p/direct", { method: "POST", body: JSON.stringify({ enabled: !(await api("/api/p2p/direct")).enabled }) });
+      toast(r.enabled ? "已开启自动直连：握手成功的对端会走直连，失败自动回落" : "已关闭自动直连");
+      renderView();
+    } catch (e) { toast(e.message, true); }
   };
 
   const pt = main.querySelector("#panelTunnel");
