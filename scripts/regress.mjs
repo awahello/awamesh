@@ -81,6 +81,9 @@ try {
   const site = await req("/api/sites", { method: "POST", body: JSON.stringify({ hostname: "r.test", targets: "10.0.0.109:8000" }) });
   ok("建站返回 dns 字段", site.status === 200 && site.body.dns && typeof site.body.dns.ok === "boolean", JSON.stringify(site.body).slice(0, 160));
   const sites = await req("/api/sites");
+  const strace = await req(`/api/sites/${sites.body.sites[0].id}/trace`);
+  ok("站点追踪可用", strace.status === 200 && strace.body.ok === true && !!strace.body.pick, strace.text.slice(0, 120));
+
   ok("源站地址保持用户填写（不再改写成 mesh）", /10\.0\.0\.\d+:\d+/.test(String(sites.body.sites[0].targets[0])), sites.body.sites[0].targets);
 
   // ---- 回归 6：VCN /32 与 CGNAT 被排除（0.20.4）----

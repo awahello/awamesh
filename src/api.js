@@ -3178,6 +3178,35 @@ fi
 `;
 }
 
+/** 追踪某个站点：选哪个源站、后端真实返回什么（不经过缓存/改写） */
+export async function siteTrace(siteId) {
+  const { listSites, pickTarget } = await import("./proxy.js");
+  const site = listSites().find(s => s.id === siteId);
+  if (!site) throw Object.assign(new Error("站点不存在"), { status: 404 });
+  const target = pickTarget({ ...site, targets: site.targets, mode: site.mode });
+  if (!target) return { ok: false, reason: "没有源站" };
+  const url = target.startsWith("http") ? target : `http://${target}`;
+  const http = await import("node:http");
+  const https = await import("node:https");
+  const u = new URL(url);
+  const lib = u.protocol === "https:" ? https : http;
+  const out = await new Promise((resolve) => {
+    const r = lib.request({
+      hostname: u.hostname, port: u.port || (u.protocol === "https:" ? 443 : 80),
+      path: "/", method: "GET", timeout: 5000,
+      headers: { host: site.hostname, "user-agent": "awamesh-trace", accept: "*/*" },
+    }, (resp) => {
+      let buf = "";
+      resp.on("data", (d) => { if (buf.length < 300) buf += d.toString("utf8"); });
+      resp.on("end", () => resolve({ status: resp.statusCode, headers: { server: resp.headers.server || "", "content-type": resp.headers["content-type"] || "" }, snippet: buf.replace(/\s+/g, " ").slice(0, 160) }));
+    });
+    r.on("timeout", () => { r.destroy(); resolve({ error: "timeout" }); });
+    r.on("error", (e) => resolve({ error: e.code || e.message }));
+    r.end();
+  });
+  return { ok: true, site: site.hostname, mode: site.mode, pick: target, pickIndex: site.pickIndex, health: site.health, ...out };
+}
+
 export async function api(req, res, url, body) {
   const be = backend();
   const seg = url.pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean);
@@ -3600,6 +3629,9 @@ export async function api(req, res, url, body) {
     return scanSubnet(body?.cidr, String(body?.ports || "").split(/[,\s]+/).filter(Boolean), body?.focus);
   }
 
+  if (/^\/api\/sites\/[^/]+\/trace$/.test(url.pathname) && method === "GET") {
+    return await siteTrace(url.pathname.split("/")[3]);
+  }
   if (url.pathname === "/api/sites" && method === "GET") {
     // 回显必须和 server.js 的启动逻辑同口径（未设置时：改写开、保留 Host 开、兼容模式关）
     return { ...proxyStatus(), rewriteInternal: setting("rewrite_internal") !== "0", forceHttps: setting("force_https") !== "0", keepHost: setting("keep_host") !== "0", compatMode: setting("compat_mode") === "1", sites: listSites() };
