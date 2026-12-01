@@ -2031,8 +2031,9 @@ export async function standbyScript(req) {
   L.push("# 预检：51820/udp 必须是空闲的，否则容器起不来（典型：这台其实是主控）");
   L.push('if command -v ss >/dev/null 2>&1 && ss -lun 2>/dev/null | grep -q ":51820 "; then');
   L.push('  # 占用者如果就是自己的备机容器：说明已经装过，继续走更新流程，不要中止');
-  L.push('  SELFHOLD=$(docker ps --filter publish=51820 --format "{{.Names}}" 2>/dev/null | head -1)');
-  L.push('  if [ "$SELFHOLD" = "awamesh-standby" ]; then');
+  L.push('  # 不依赖 docker 的端口过滤器（UDP 在不同版本行为不一致），直接看名字+端口文本');
+  L.push(`  SELFHOLD=$(docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | awk '/awamesh-standby/ && /51820/ {print $1; exit}')`);
+  L.push('  if [ "$SELFHOLD" = "awamesh-standby" ] || docker ps --format "{{.Names}}" 2>/dev/null | grep -qx "awamesh-standby"; then');
   L.push('    echo "检测到备机容器已在运行（端口由它自己占用），继续更新"');
   L.push('  elif docker ps --format "{{.Names}}" 2>/dev/null | grep -qx "awamesh"; then');
   L.push('    echo "这台机器已经在跑 awamesh（很可能就是主控）。备机必须换一台机器安装。" >&2');
