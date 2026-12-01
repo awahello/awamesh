@@ -104,6 +104,13 @@ echo
 say "接口状态"
 $DC logs --tail 20 awamesh 2>/dev/null | grep -F "[wg]" || warn "日志里没有 [wg] 行，可能未托管（见设置页「检测连通性」）"
 
+# 本机若也装了备机（少见），一起升，避免版本不一致
+if [ -d /opt/awamesh-standby ] && [ -f /opt/awamesh-standby/docker-compose.yml ]; then
+  echo
+  say "本机还有备机实例，一起升级"
+  ( cd /opt/awamesh-standby && docker compose pull -q && docker compose up -d ) || warn "备机升级失败，进去手动：cd /opt/awamesh-standby && docker compose pull && docker compose up -d"
+fi
+
 echo
 echo "面板：http://$(hostname -I 2>/dev/null | awk '{print $1}'):${AWA_PORT:-18443}"
 echo "页面看着没变就 Ctrl+Shift+R 强刷"

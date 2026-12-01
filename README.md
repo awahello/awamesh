@@ -686,6 +686,8 @@ curl -fsSL https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh | 
 
 它会自己找目录（当前目录 → `/opt/awamesh`）、备份 `data/`、`pull` + `--force-recreate`、等健康检查通过，最后打印「旧版本 → 新版本」和 `[wg]` 状态。加 `--dir /你的/目录` 可指定位置，`--no-backup` 跳过备份。
 
+备机不用单独升：主控升完，备机守护脚本会在 1 分钟内比对版本并自动拉同一个镜像（0.49.30+）。
+
 面板里也有：**设置 → 版本与升级**，会显示当前版本 / 最新版本，并给出「复制升级命令」，有新版本时标题会标出来。
 
 镜像 tag 固定是 `latest`，**`docker compose up -d` 不会自动换镜像**，必须显式 `pull`：
