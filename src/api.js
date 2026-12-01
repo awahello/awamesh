@@ -2016,7 +2016,7 @@ let optsCache = { at: 0, data: null };
 let modeCache = { at: 0, data: null };
 
 export async function panelMode() {
-  if (modeCache.data && Date.now() - modeCache.at < 15_000) return modeCache.data;
+  if (modeCache.data && Date.now() - modeCache.at < 5_000) return modeCache.data;
   const tid = setting("panel_tunnel_id");
   const host = setting("panel_tunnel_host");
   let connections = null;
