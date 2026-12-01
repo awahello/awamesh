@@ -167,6 +167,11 @@ try {
   ok("对外入口只遍历 sites 表", /const sitesOut = sites\.map/.test(apisrcPurge) && !/const tunnelsOut = tunnels\.map/.test(apisrcPurge));
   ok("前端渲染路径链", /hopChain\(r\.hops\)/.test(fs.readFileSync("public/app.js", "utf8")));
 
+  // ---- 回归 37：中继「一键接入」命令要能一键复制（0.49.58）----
+  const appjs = fs.readFileSync("public/app.js", "utf8");
+  ok("一键接入弹层有复制按钮", /data-act="copycmd"/.test(appjs) && /data-act="copycmd2"/.test(appjs));
+  ok("复制走 http 非安全上下文的兜底", /function copyToClipboard/.test(appjs) && /execCommand\("copy"\)/.test(appjs));
+
   // ---- 回归 29：上游域名（应用按域名选模板）----
   ok("反代支持 upstreamHost", /opts\.upstreamHost/.test(fs.readFileSync("src/proxy.js", "utf8")));
   ok("sites 有 upstream_host 列", /ALTER TABLE sites ADD COLUMN upstream_host/.test(fs.readFileSync("src/db.js", "utf8")));

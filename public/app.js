@@ -965,7 +965,10 @@ async function viewRelays(main) {
             <h3>一键接入 · ${esc(on.relay)}</h3>
             <div class="sub">这一步同时完成两件事：① 生成 DERP 接入命令 ② 把这台配成 WG 入口（${esc(on.endpoint)}）</div>
 
-            <div class="dim" style="font-size:11px;margin-top:10px">① DERP 接入命令（复制到那台机器执行，旧命令已失效）</div>
+            <div class="dim" style="font-size:11px;margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              ① DERP 接入命令（复制到那台机器执行，旧命令已失效）
+              <button class="btn sm" data-act="copycmd">复制</button>
+            </div>
             <div class="code block" style="max-height:150px">${esc(on.command || "")}</div>
 
             <div class="dim" style="font-size:11px;margin-top:10px">② WG 入口</div>
@@ -975,9 +978,17 @@ async function viewRelays(main) {
               控制台侧 frpc：${on.client && on.client.running ? "已启动 ✅" : "未启动：" + esc((on.client && on.client.error) || "未知")}
             </div>
             <div class="dim" style="font-size:11px;margin-top:10px">③ 然后把 Endpoint 改成 <span class="mono">${esc(on.endpoint)}</span>（设置 → WireGuard 服务端），节点同步一次即可</div>
-            <div class="modal-actions"><button class="btn" data-act="close">关闭</button></div>
+            <div class="modal-actions">
+              <button class="btn" data-act="copycmd2">复制接入命令</button>
+              <button class="btn primary" data-act="close">关闭</button>
+            </div>
           </div>`);
-          void mask;
+          const copyCmd = async () => {
+            if (!on.command) { toast("命令为空，先点「一键接入」重新生成", true); return; }
+            const ok = await copyToClipboard(on.command);
+            toast(ok ? "接入命令已复制，去那台机器以 root 执行" : "复制失败，请手动选中命令", !ok);
+          };
+          mask.querySelectorAll('[data-act="copycmd"],[data-act="copycmd2"]').forEach(x => { x.onclick = copyCmd; });
           return;
         }
         if (b.dataset.op === "cmd") {
@@ -2992,6 +3003,30 @@ async function viewSettings(main) {
 }
 
 /* ---------------- 通用代码弹层 ---------------- */
+
+/* 复制：面板常被 http://host:18080 这类非安全上下文访问，那时 navigator.clipboard 是 undefined，
+   直接调会抛错 → 退回 textarea + execCommand，保证「复制」按钮在哪都能用 */
+async function copyToClipboard(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* 落到下面的兜底 */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:-1000px;left:-1000px;opacity:0";
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch { return false; }
+}
+
 function showCode(title, code, hint) {
   const mask = document.createElement("div");
   mask.className = "mask";
@@ -3011,8 +3046,8 @@ function showCode(title, code, hint) {
   document.addEventListener("keydown", onKey);
   mask.querySelector('[data-act="close"]').onclick = close;
   mask.querySelector('[data-act="copy"]').onclick = async () => {
-    try { await navigator.clipboard.writeText(code); toast("已复制"); }
-    catch { toast("复制失败，请手动选择", true); }
+    const ok = await copyToClipboard(code);
+    toast(ok ? "已复制" : "复制失败，请手动选择", !ok);
   };
 }
 
