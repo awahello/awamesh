@@ -3264,14 +3264,7 @@ export async function api(req, res, url, body) {
     // 「在线」有两条依据：wg 握手（last_seen）或 HTTP 上报（last_hit）。
     // 只走 HTTP 的节点（UDP 被挡、NAT 后、代理出口）也应该显示在线。
     mergeHits(devices);
-    // 端点是否还写死 IP（面板已切域名时，这类设备不会跟着主备切换走）
-    const wantHost = String(setting("wg_endpoint") || "").replace(/^\[/, "").split(":")[0];
-    const wantIsDomain = wantHost && !/^\d{1,3}(\.\d{1,3}){3}$/.test(wantHost);
-    for (const d of devices) {
-      const epHost = String(d.endpoint || "").replace(/^\[/, "").split(":")[0];
-      d.endpoint_host = epHost;
-      d.endpoint_is_ip = !!wantIsDomain && !!epHost && /^\d{1,3}(\.\d{1,3}){3}$/.test(epHost);
-    }
+
     const filter = url.searchParams.get("filter") || "all";
     let list = devices;
     if (filter === "online") list = devices.filter(d => d.online && !d.revoked_at);

@@ -835,7 +835,6 @@ function rowDevice(x) {
       <span>
         <b>${esc(x.name)}</b>
         ${x.ts_ip ? `<span class="tag ${x.via_ts ? "info" : (x.ts_at && (Date.now() / 1000 - x.ts_at) < 600 ? "info" : "")}" title="${x.via_ts ? "正在经 Tailscale 回连" : "Tailscale 地址（未启用回连）"}" title="Tailscale 兜底地址${x.ts_at ? " · " + Math.round((Date.now() / 1000 - x.ts_at)) + " 秒前上报" : ""}">TS ${esc(x.ts_ip)}</span>` : ""}
-        ${x.endpoint_is_ip ? `<span class="tag warn" title="端点还是 IP，主备切换后不会跟随；改成 mesh 域名即可">旧地址</span>` : ""}
         ${x.tags?.length ? `<div class="dim" style="font-size:11px">${esc(x.tags.join(" · "))}</div>` : ""}
       </span>
     </div>
