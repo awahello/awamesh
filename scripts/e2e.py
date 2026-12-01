@@ -106,9 +106,9 @@ try:
     def t_site_targets():
         st, j = call("/api/sites")
         s = j["sites"][0]
-        assert s["targets"][0] == "http://10.88.0.2:8000", s["targets"]  # 本机 IP 归一化成 mesh
+        assert s["targets"][0] == "http://10.0.0.109:8000", s["targets"]  # 保留用户填的地址，不改写
         assert s["targets"][1] == "http://10.88.0.2:80", s["targets"]
-    step("源站归一化", t_site_targets)
+    step("源站保持原样", t_site_targets)
 
     def t_site_update():
         st, j = call(f"/api/sites/{sid['id']}/update", {"targets": ["10.88.0.2:80", "10.88.0.2:8000"]})
