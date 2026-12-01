@@ -2,6 +2,13 @@
 
 本项目遵循语义化版本；`0.x` 阶段内部结构可能调整，升级前请备份 `data/`。
 
+## 0.49.59
+- 修复 `peersForNode` 里的 `ReferenceError: hubHosts is not defined`：`hubHosts` 定义在另一个函数作用域里，
+  只要「除自己之外还有一台带 endpoint 的设备」就必炸 → `/api/join/state` 返回 500 →
+  那台设备拿不到对端表，永远接不回 mesh（日志里每 60 秒一条，容易被当成网络问题）。
+  抽成模块级 `hostOfEp()` / `hubHostSet()`，两处共用。
+- 回归补一条：多设备且都带 endpoint 时 state 必须 200。之前只有一个设备时循环第一行就 `continue`，测不出来。
+
 ## 0.49.58
 - 中继「一键接入」弹层加「复制接入命令」按钮（命令框右上角 + 底部各一个），以前只能手动框选，手机上复制容易漏字符。
 - 复制统一走 `copyToClipboard`：面板常被 `http://host:18080` 这类非安全上下文访问，那里 `navigator.clipboard` 是 undefined，

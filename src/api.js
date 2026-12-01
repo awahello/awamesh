@@ -310,6 +310,30 @@ function hubEp(hostHeader) {
   return host ? `${host}:${process.env.AWA_WG_PORT || setting("wg_port") || 51820}` : "";
 }
 
+/** 从 endpoint 里剥出主机名（支持 `[v6]:port` / `host:port` / 裸 host） */
+function hostOfEp(ep) {
+  return String(ep || "").replace(/^\[/, "").replace(/\]:\d+$/, "").replace(/:\d+$/, "");
+}
+
+/**
+ * 控制台自己可能被节点写成 endpoint 的主机名集合，用来判断「这条链路是不是经控制台」。
+ * 多个来源都收：后端 profile、面板设置 wg_endpoint、环境变量、cfg.publicHost。
+ * 抽成函数是因为 peersForNode 也要用 —— 之前那边直接引用了另一个函数里的 hubHosts，
+ * 作用域外 → ReferenceError，/api/join/state 500，节点拿不到对端表（0.49.59 修）。
+ */
+function hubHostSet() {
+  const out = new Set();
+  try {
+    const bk = backend();
+    const pf = bk.profile ? (bk.profile() || {}) : {};
+    for (const v of [pf.endpoint, setting("wg_endpoint"), process.env.AWA_PUBLIC_HOST, cfg.publicHost]) {
+      const h = hostOfEp(v);
+      if (h) out.add(h);
+    }
+  } catch { /* ignore */ }
+  return out;
+}
+
 function rowMeshIp(r) {
   return r.mesh_ip && String(r.mesh_ip).includes(".");
 }
@@ -353,6 +377,8 @@ export async function peersForNode(nodeToken, hostHeader) {
   // 数据流：A → 控制台 → B（控制台需要 ip_forward=1，启动时自动开）。
   const p2pGlobal = setting("p2p") === "1";   // 默认经控制台转发（最稳）；确认两台能直连再逐台开
   const hubEndpoint = self.hub_endpoint || hubEp(hostHeader);
+  // 直连判定要用到「控制台自己的主机名」，必须在下面 p2p 直连那段之前就绪
+  const hubHosts = hubHostSet();
 
   // 关键：直连地址优先用「控制台内核当前看到的 endpoint」，而不是数据库里可能过期的记录。
   // 节点重启后 listen-port 会变，数据库里的旧端口会让所有对端打进黑洞（发得出去、收不到回包）。
@@ -770,15 +796,7 @@ export async function trafficSnapshot(hostHeader = "") {
 
   // 控制台自己的 endpoint 主机 —— 用来判断「这条链路是不是经控制台」
   // 多个来源都收：面板设置、环境变量、wg_endpoint；一个都没配时才退回采样里的 path
-  const hostOfEp = (ep) => String(ep || "").replace(/^\[/, "").replace(/\]:\d+$/, "").replace(/:\d+$/, "");
-  const hubHosts = new Set();
-  try {
-    const pf = backend().profile ? (backend().profile() || {}) : {};
-    for (const v of [pf.endpoint, setting("wg_endpoint"), process.env.AWA_PUBLIC_HOST, cfg.publicHost]) {
-      const h = hostOfEp(v);
-      if (h) hubHosts.add(h);
-    }
-  } catch { /* ignore */ }
+  const hubHosts = hubHostSet();
 
   const roleOf = (d) => {
     const r = String(d.roles || "node");

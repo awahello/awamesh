@@ -51,7 +51,8 @@ try {
   ok("bootstrap 标明主控/备机角色", boot.status === 200 && boot.body.role === "primary" && boot.body.standbyActive === false, boot.text.slice(0, 120));
 
   // ---- 回归 1：state 必须是可执行的 shell 脚本（0.28.0）----
-  await req("/api/devices", { method: "POST", body: JSON.stringify({ name: "peerA" }) }); // 先有个对端
+  const pa = await req("/api/devices", { method: "POST", body: JSON.stringify({ name: "peerA" }) }); // 先有个对端
+  const paId = pa.body.id;
   const d1 = await req("/api/devices", { method: "POST", body: JSON.stringify({ name: "r1" }) });
   const id1 = d1.body.id;
   const dep = await req(`/api/devices/${id1}/deploy`, { method: "POST", body: "{}" });
@@ -171,6 +172,13 @@ try {
   const appjs = fs.readFileSync("public/app.js", "utf8");
   ok("一键接入弹层有复制按钮", /data-act="copycmd"/.test(appjs) && /data-act="copycmd2"/.test(appjs));
   ok("复制走 http 非安全上下文的兜底", /function copyToClipboard/.test(appjs) && /execCommand\("copy"\)/.test(appjs));
+
+  // ---- 回归 38：多设备都带 endpoint 时 peersForNode 不能抛 ReferenceError（0.49.59）----
+  // 只有一个设备时「p2p 直连」那段第一行就 continue，hubHosts 的作用域错误测不出来。
+  // 线上表现：/api/join/state 500 → 节点拿不到对端表 → 那台设备永远接不回 mesh。
+  const paDep = await req(`/api/devices/${paId}/deploy`, { method: "POST", body: "{}" });
+  const stp = await req("/api/join/state?format=shell", { headers: { authorization: `Bearer ${paDep.body.token}` } });
+  ok("多设备带 endpoint 时 state 不报错", stp.status === 200 && /wg set/.test(stp.text), `${stp.status} ${stp.text.slice(0, 120)}`);
 
   // ---- 回归 29：上游域名（应用按域名选模板）----
   ok("反代支持 upstreamHost", /opts\.upstreamHost/.test(fs.readFileSync("src/proxy.js", "utf8")));
