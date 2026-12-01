@@ -248,6 +248,7 @@ try {
   const ov = await req("/api/overview");
   ok("概览带全功能体检", ov.status === 200 && Array.isArray(ov.body.checks) && ov.body.checks.length >= 10, ov.text.slice(0, 120));
   ok("体检覆盖 Tailscale 与内网发布", (ov.body.checks || []).some(c => c.key === "tailscale") && (ov.body.checks || []).some(c => c.key === "lan"));
+  ok("体检检查 Endpoint 是否域名化", (ov.body.checks || []).some(c => c.key === "endpoint"));
 
   const tr = await req("/api/traffic");
   ok("流量日志带接入链路", tr.status === 200 && Array.isArray(tr.body.uplinks), tr.text.slice(0, 80));
@@ -274,6 +275,7 @@ try {
     ok("切 DNS 时强制灰云", /proxied/.test(sh) && /proxied[^\n]*false/.test(sh));
     ok("备机标记为 standby（不参与 DDNS）", /AWA_STANDBY=1/.test(sh));
     ok("DNS 切换支持跨 zone 识别", /dns_zone\(\)/.test(sh));
+    ok("备机脚本预检 51820 占用", /ss -lun .*:51820/.test(sh));
     ok("回切前会查询永不回切开关", /api\/standby\/agent\?token=\$TOKEN/.test(sh));
   } else {
     ok("备机脚本可下载", false);

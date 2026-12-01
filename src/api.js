@@ -153,6 +153,13 @@ export function healthChecks(devices, req) {
   add("lan", "内网发布", lanCount ? "ok" : "warn",
     lanCount ? `${lanCount} 个内网网段已发布到 mesh` : "未发布（可选，用于访问节点后面的 LAN）");
 
+  const epHost = String(setting("wg_endpoint") || "").replace(/^\[/, "").split(":")[0];
+  const epIsIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(epHost);
+  add("endpoint", "Endpoint 域名化",
+    !epHost ? "warn" : (epIsIp ? "bad" : "ok"),
+    !epHost ? "还没设置 Endpoint"
+      : (epIsIp ? `现在是 IP（${epHost}）：主备切换后节点不会跟随，会断` : `使用域名 ${epHost}：切换后节点自动重连`));
+
   add("cf", "Cloudflare", cfReady() ? "ok" : "warn",
     cfReady() ? "Token 可用" : "未配置（DNS / 隧道 / 清缓存不可用）");
 
@@ -2020,6 +2027,16 @@ export async function standbyScript(req) {
   L.push("");
   L.push('command -v docker >/dev/null 2>&1 || { echo "先装 docker"; exit 1; }');
   L.push("docker compose version >/dev/null 2>&1 || { echo \"需要 docker compose\"; exit 1; }");
+  L.push("");
+  L.push("# 预检：51820/udp 必须是空闲的，否则容器起不来（典型：这台其实是主控）");
+  L.push('if command -v ss >/dev/null 2>&1 && ss -lun 2>/dev/null | grep -q ":51820 "; then');
+  L.push('  if docker ps --format "{{.Names}}" 2>/dev/null | grep -q "^awamesh$"; then');
+  L.push('    echo "这台机器已经在跑 awamesh（很可能就是主控）。备机必须换一台机器安装。" >&2');
+  L.push("  else");
+  L.push('    echo "51820/udp 已被占用：ss -lunp | grep 51820 查看占用者，释放后再装。" >&2');
+  L.push("  fi");
+  L.push("  exit 1");
+  L.push("fi");
   L.push("");
   L.push('DIR=/opt/awamesh-standby');
   L.push('mkdir -p "$DIR/data"');
