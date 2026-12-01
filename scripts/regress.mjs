@@ -134,8 +134,8 @@ try {
 
   // ---- 回归 33：流量日志 + 转发性能 ----
   ok("有流量日志接口", /url\.pathname === "\/api\/traffic"/.test(apisrcPurge));
-  ok("流量日志复用采样数据", /export function trafficSnapshot/.test(apisrcPurge));
-  ok("导航有流量日志", /\["traffic", "流量日志"\]/.test(fs.readFileSync("public/app.js", "utf8")));
+  ok("流量日志复用采样数据", /export async function trafficSnapshot/.test(apisrcPurge));
+  ok("导航有流量日志", /\["traffic", "流量日志"/.test(fs.readFileSync("public/app.js", "utf8")));
   const pxPerf = fs.readFileSync("src/proxy.js", "utf8");
   ok("反代复用连接（keep-alive agent）", /maxFreeSockets/.test(pxPerf));
   ok("反代缓存 DNS 解析", /function cachedLookup/.test(pxPerf));
@@ -147,6 +147,13 @@ try {
   ok("流量日志定时器先清再设", /clearInterval\(S\.timer\);\s*\/\/ 静默刷新/.test(fs.readFileSync("public/app.js", "utf8")));
   ok("L4 复用主反代健康状态", /markHealth\(site\.id, t,/.test(fs.readFileSync("src/l4proxy.js", "utf8")));
   ok("控制台公钥有回退", /async function consolePublicKey/.test(apisrcPurge));
+
+  // ---- 回归 35：流量日志要「实时 + 路径链 + 只列自有站点」----
+  ok("流量日志读内核实时值", /await wg\.dump\(\)/.test(apisrcPurge) && /live: live\.size > 0/.test(apisrcPurge));
+  ok("路径链包含控制台/中继跳点", /kind: "hub"/.test(apisrcPurge) && /kind: "relay"/.test(apisrcPurge));
+  ok("访客路径从 CF 边缘到源站", /kind: "cf"/.test(apisrcPurge) && /kind: "origin"/.test(apisrcPurge));
+  ok("对外入口只遍历 sites 表", /const sitesOut = sites\.map/.test(apisrcPurge) && !/const tunnelsOut = tunnels\.map/.test(apisrcPurge));
+  ok("前端渲染路径链", /hopChain\(r\.hops\)/.test(fs.readFileSync("public/app.js", "utf8")));
 
   // ---- 回归 29：上游域名（应用按域名选模板）----
   ok("反代支持 upstreamHost", /opts\.upstreamHost/.test(fs.readFileSync("src/proxy.js", "utf8")));

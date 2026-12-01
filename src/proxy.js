@@ -302,6 +302,11 @@ export function markHealth(siteId, target, ok) {
   state.health.set(`${siteId}|${target}`, !!ok);
 }
 
+/** 读某个源站最近一次探测结果：undefined = 还没探过（不要当成健康） */
+export function healthOf(siteId, target) {
+  return state.health.get(`${siteId}|${target}`);
+}
+
 export function proxyStatus() {
   return { running: !!state.server, port: state.port, sites: listSites().length };
 }

@@ -100,16 +100,26 @@ function logo(size = 20) {
 }
 
 const NAV = [
-  ["overview", "概览"],
-  ["traffic", "流量日志"],
-  ["devices", "设备"],
-  ["relays", "中继节点"],
-  ["publish", "发布服务"],
-  ["sites", "聚合入口"],
-  ["tunnels", "Cloudflare 隧道"],
-  ["events", "事件"],
-  ["settings", "设置"],
+  ["overview", "概览", "监控"],
+  ["traffic", "流量日志", "监控"],
+  ["devices", "设备", "组网"],
+  ["relays", "中继节点", "组网"],
+  ["publish", "发布服务", "对外"],
+  ["sites", "聚合入口", "对外"],
+  ["tunnels", "Cloudflare 隧道", "对外"],
+  ["events", "事件", "系统"],
+  ["settings", "设置", "系统"],
 ];
+
+/** 侧栏：按用途分组，避免一长串平铺难找 */
+function navHtml() {
+  let last = "";
+  return NAV.map(([k, label, group]) => {
+    const head = group !== last ? `<div class="nav-group">${group}</div>` : "";
+    last = group;
+    return `${head}<button class="nav-item ${S.view === k ? "on" : ""}" data-nav="${k}">${label}</button>`;
+  }).join("");
+}
 
 function render() {
   clearInterval(S.timer);
@@ -118,7 +128,7 @@ function render() {
     <div class="shell">
       <aside class="side" id="side">
         <div class="brand">${logo(20)}<b>awamesh</b></div>
-        ${NAV.map(([k, label]) => `<button class="nav-item ${S.view === k ? "on" : ""}" data-nav="${k}">${label}</button>`).join("")}
+        ${navHtml()}
         <div class="side-foot">v${esc(S.version)} · ${esc(S.backend)}${S.backend === "mock" ? `<br><span style="color:var(--warn)">演示数据</span>` : ""}<br><a href="#" data-act="logout">退出登录</a><div class="copy">© <a href="https://www.akkdiy.cn" target="_blank" rel="noopener noreferrer">www.akkdiy.cn</a></div></div>
       </aside>
       <main class="main" id="main"></main>
@@ -274,18 +284,26 @@ const methodTag = (m) => {
   return `<span class="tag ${cls}">${esc(m)}</span>`;
 };
 
+const hopChain = (hops) => (hops || []).map((h, i) =>
+  `${i ? '<span class="arrow">→</span>' : ""}<span class="hop ${esc(h.kind || "")}">${esc(h.name)}${h.ip ? `<span class="dim mono"> ${esc(h.ip)}</span>` : ""}</span>`
+).join("");
+
 async function viewTraffic(main) {
   const d = await api("/api/traffic");
   const s = d.summary || {};
   const links = d.links || [];
   const routes = d.routes || [];
-  const tun = d.tunnels || [];
+  const sites = d.sites || [];
   const ev = d.events || [];
+  const fresh = d.live ? "实时（本次已读内核）" : "采样数据";
+  const staleWarn = d.stale
+    ? `<span class="tag warn">数据较旧</span> 最近采样 ${fmtAge(d.sampledAt ? (Math.floor(Date.now() / 1000) - d.sampledAt) : null)}`
+    : `<span class="tag ok">数据新鲜</span> 最近采样 ${fmtAge(d.sampledAt ? (Math.floor(Date.now() / 1000) - d.sampledAt) : null)}`;
 
   main.innerHTML = `
     <div class="head">
       <div><h1>流量日志</h1>
-        <div class="sub">谁 → 谁、走哪条路、多快。每分钟采样一次，保留 3 天 · 更新于 ${fmtTime(d.updatedAt)}</div></div>
+        <div class="sub">谁 → 谁、走哪条路、多快。${fresh} · ${staleWarn}</div></div>
       <div class="head-actions"><button class="btn" data-act="refresh">刷新</button></div>
     </div>
 
@@ -293,11 +311,11 @@ async function viewTraffic(main) {
       <div class="kpi"><div class="l">直连（P2P）</div><div class="v">${s.direct || 0}<small> / ${s.total || 0} 条</small></div></div>
       <div class="kpi"><div class="l">经控制台 Hub</div><div class="v">${s.hub || 0}<small> 条</small></div></div>
       <div class="kpi"><div class="l">中继 / 兜底</div><div class="v">${(s.relay || 0) + (s.tailscale || 0)}<small> 条</small></div></div>
-      <div class="kpi"><div class="l">当前总速率</div><div class="v">${fmtRate(s.rate)}</div></div>
+      <div class="kpi"><div class="l">对外入口 / 源站</div><div class="v">${s.sites || 0}<small> / ${s.origins || 0} 个</small></div></div>
     </div>
 
     <div class="card" style="margin-bottom:12px">
-      <div class="card-h"><b>连接明细</b><span>RX/TX 是累计值，速率来自相邻两次采样</span></div>
+      <div class="card-h"><b>连接明细</b><span>握手与流量取自内核实时值；速率按相邻两次采样计算</span></div>
       <div class="rows traffic">
         <div class="row head">
           <span>设备</span><span>角色</span><span>方式</span><span>端点</span>
@@ -309,7 +327,7 @@ async function viewTraffic(main) {
             <span class="cell dim">${esc(l.role)}</span>
             <span class="cell">${methodTag(l.method)} <span class="dim" style="font-size:11px">${esc(l.via)}</span></span>
             <span class="cell mono">${esc(l.endpoint || "—")}</span>
-            <span class="cell dim">${fmtAge(l.age)}</span>
+            <span class="cell dim">${fmtAge(l.age)}${l.live ? "" : ' <span class="tag warn" style="font-size:10px">采样</span>'}</span>
             <span class="cell">${fmtRate(l.rate)}</span>
             <span class="cell dim mono">${fmtBytes(l.rx)} / ${fmtBytes(l.tx)}</span>
             <span class="cell"><span class="dot ${l.health === "在线" ? "ok" : l.health === "离线" ? "bad" : ""}"></span> ${esc(l.health)}</span>
@@ -317,32 +335,38 @@ async function viewTraffic(main) {
       </div>
     </div>
 
-    <div class="grid c2" style="margin-bottom:12px">
-      <div class="card">
-        <div class="card-h"><b>路由表</b><span>节点实际收到的 allowed-ips 与下一跳</span></div>
-        <div class="rows traffic-routes">
-          <div class="row head"><span>从</span><span>目标网段</span><span>下一跳</span><span>方式</span></div>
-          ${routes.map(r => `
-            <div class="row">
-              <span class="cell">${esc(r.from)}</span>
-              <span class="cell mono">${esc(r.cidr)}</span>
-              <span class="cell mono">${esc(r.nextHop)}</span>
-              <span class="cell">${methodTag(r.method)}</span>
-            </div>`).join("") || `<div class="empty">没有跨节点路由</div>`}
-        </div>
+    <div class="card" style="margin-bottom:12px">
+      <div class="card-h"><b>路径表（A → B 实际经过谁）</b><span>直连就是 A → B；否则经控制台，必要时标出中继</span></div>
+      <div class="rows traffic-routes">
+        <div class="row head"><span>从</span><span>目标网段</span><span>实际路径</span><span>方式</span></div>
+        ${routes.map(r => `
+          <div class="row">
+            <span class="cell">${esc(r.from)}</span>
+            <span class="cell mono">${esc(r.cidr)}</span>
+            <span class="cell chain">${hopChain(r.hops)}</span>
+            <span class="cell">${methodTag(r.method)}</span>
+          </div>`).join("") || `<div class="empty">没有跨节点路由</div>`}
       </div>
+    </div>
 
-      <div class="card">
-        <div class="card-h"><b>对外入口</b><span>隧道 / 直连，以及它指向的源站</span></div>
-        <div class="rows traffic-tun">
-          <div class="row head"><span>域名</span><span>入口</span><span>源站</span></div>
-          ${tun.map(x => `
-            <div class="row">
-              <span class="cell"><b>${esc(x.hostname)}</b><div class="dim mono" style="font-size:11px">${esc(x.backend)}</div></span>
-              <span class="cell">${esc(x.access)}${x.mode ? ` <span class="dim" style="font-size:11px">${esc(x.mode)}</span>` : ""}</span>
-              <span class="cell mono dim">${esc(x.target || "—")}</span>
-            </div>`).join("") || `<div class="empty">还没有发布入口</div>`}
-        </div>
+    <div class="card" style="margin-bottom:12px">
+      <div class="card-h"><b>访客 → 源站路径</b><span>只列 awamesh 自己创建的入口</span></div>
+      <div class="rows traffic-sites">
+        ${sites.map(x => `
+          <div class="row">
+            <span class="cell">
+              <b>${esc(x.hostname)}</b>
+              <div class="dim" style="font-size:11px">
+                ${esc(x.expose === "tunnel" ? "Cloudflare 隧道" : "直连 :" + x.exposePort)}
+                · ${esc(x.mode)}${x.passthrough ? " · L4 直通" : ""}${x.upstreamHost ? " · 上游 " + esc(x.upstreamHost) : ""}
+                <span class="tag ${x.health === "ok" ? "ok" : x.health === "down" ? "warn" : ""}" style="margin-left:6px">${esc(x.health === "ok" ? "健康" : x.health === "down" ? "异常" : "待检测")}</span>
+              </div>
+            </span>
+            <span class="cell chain">${hopChain(x.hops)}</span>
+            <span class="cell" style="font-size:11px">
+              ${(x.targetHealth || []).map(t => `<span class="dot ${t.ok === true ? "ok" : t.ok === false ? "bad" : ""}"></span> <span class="mono dim">${esc(t.target)}</span>`).join(" ")}
+            </span>
+          </div>`).join("") || `<div class="empty">还没有聚合入口</div>`}
       </div>
     </div>
 
