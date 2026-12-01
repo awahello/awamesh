@@ -278,6 +278,7 @@ try {
     ok("DNS 切换支持跨 zone 识别", /dns_zone\(\)/.test(sh));
     ok("备机脚本预检 51820 占用", /ss -lun .*:51820/.test(sh));
     ok("安装前清理旧容器", /docker compose down --remove-orphans/.test(sh));
+    ok("预检能指出占用端口的容器", /docker ps --format .*grep 51820/.test(sh));
     ok("回切前会查询永不回切开关", /api\/standby\/agent\?token=\$TOKEN/.test(sh));
   } else {
     ok("备机脚本可下载", false);

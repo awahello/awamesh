@@ -2037,7 +2037,8 @@ export async function standbyScript(req) {
   L.push('    wg show all listen-port 2>/dev/null || true');
   L.push('    echo "占用 51820 的进程：" >&2');
   L.push('    (ss -lunp 2>/dev/null | grep ":51820 " || true) >&2');
-  L.push('    docker ps -a --format "{{.Names}} {{.Status}}" 2>/dev/null | grep -i awamesh >&2 || true');
+  L.push('    echo "映射了 51820 的容器：" >&2');
+  L.push('    docker ps --format "{{.Names}}  {{.Image}}  {{.Ports}}" 2>/dev/null | grep 51820 >&2 || true');
   L.push('    echo "如果是本机节点接口 awa0 占用：wg set awa0 listen-port 51821，并写进 /etc/config/network 或 wg conf 后重试。" >&2');
   L.push('    echo "否则换一台机器做备机。" >&2');
   L.push("  fi");
