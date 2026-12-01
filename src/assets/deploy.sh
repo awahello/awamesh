@@ -127,6 +127,17 @@ if ! grep -q "^Endpoint = [^<]" "$CONF" 2>/dev/null; then
 fi
 ADDR="$(sed -n 's/^Address = \(.*\)$/\1/p' "$CONF" | head -1)"
 
+# Endpoint 是 IP 时提醒：主备切换后这台设备不会跟随
+EPHOST="$(sed -n 's/^Endpoint = //p' "$CONF" | head -1 | sed 's/:.*//')"
+case "$EPHOST" in
+  ""|*[!0-9.]*)
+    : ;;
+  *)
+    say "    ⚠ 当前 Endpoint 是 IP（$EPHOST）：主控挂掉、备机接管后，这台设备不会自动跟随"
+    say "      在面板「设置 → WireGuard 服务端」把 Endpoint 改成域名（如 mesh.xxx.com:51820）后重新部署"
+    ;;
+esac
+
 say "3/5 启动接口 $IFACE"
 
 # 网段冲突：如果已经有别的接口占用同一个 /24（比如你原有的 wg0 也用 10.88.0.x），

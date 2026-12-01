@@ -8,7 +8,7 @@ import { startConnector, stopConnector, connectorStatus } from "./connector.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cfg, log } from "./config.js";
-import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding, standbyApi, standbyScript, ddnsRun, standbyKeyOk, isStandbyInstance } from "./api.js";
+import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, effectiveEndpoint, ensureForwarding, standbyApi, standbyScript, ddnsRun, standbyKeyOk, isStandbyInstance } from "./api.js";
 import { pruneSamples } from "./db.js";
 import { startProxy, probeSites } from "./proxy.js";
 import { seedIfEmpty, pruneEvents, addEvent, demoHeartbeat, clearDemo } from "./db.js";
@@ -724,7 +724,10 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/health") {
       let fwd = -1;
       try { fwd = Number(fs.readFileSync("/proc/sys/net/ipv4/ip_forward", "utf8").trim()); } catch { /* ignore */ }
-      return json(res, 200, { ok: true, version: cfg.version, forward: fwd });
+      // endpoint 也放出来：部署出来是 IP 时，一眼能看出是面板配置问题
+      let endpoint = "";
+      try { endpoint = effectiveEndpoint(req.headers.host) || ""; } catch { /* ignore */ }
+      return json(res, 200, { ok: true, version: cfg.version, forward: fwd, endpoint });
     }
 
     // 备机互调用 token 认证，不走登录态（主控挂掉时也要能被备机拉/推）
