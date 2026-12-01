@@ -10,3 +10,6 @@ data*/
 cw*.txt
 cookies*.txt
 .gh-*.json
+
+# 本地自检临时目录
+.diag/
