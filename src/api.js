@@ -170,8 +170,8 @@ export function healthChecks(devices, req) {
   add("panel", "面板入口",
     panelHost ? (conn && conn.running ? "ok" : "warn") : "warn",
     panelHost
-      ? (conn && conn.running ? `隧道 ${panelHost} · 连接器运行中` : `隧道 ${panelHost} · 连接器未运行`)
-      : "未配置隧道（走 NPM / 直连端口）");
+      ? (conn && conn.running ? `隧道 ${panelHost} · 连接器运行中，接管无需改 DNS` : `隧道 ${panelHost} · 连接器未运行`)
+      : "走 NPM / 直连：主控挂掉后需手动把域名指向备机，才能打开面板");
 
   add("cf", "Cloudflare", cfReady() ? "ok" : "warn",
     cfReady() ? "Token 可用" : "未配置（DNS / 隧道 / 清缓存不可用）");
