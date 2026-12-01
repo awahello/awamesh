@@ -225,11 +225,13 @@ async function viewOverview(main, silent) {
   const checks = d.checks || [];
   const nBad = checks.filter(c => c.level === "bad").length;
   const nWarn = checks.filter(c => c.level === "warn").length;   // off（未配置的可选项）不计入
+  const nOk = checks.filter(c => c.level === "ok").length;
+  const nOff = checks.filter(c => c.level === "off").length;
   const overall = nBad
-    ? { cls: "bad", t: "服务异常", s: `${nBad} 项异常 · ${nWarn} 项注意` }
+    ? { cls: "bad", t: "服务异常", s: `${nBad} 项异常${nWarn ? ` · ${nWarn} 项注意` : ""}` }
     : nWarn
-      ? { cls: "warn", t: "可用，有待完善", s: `${nWarn} 项注意（多为未配置的可选项）` }
-      : { cls: "ok", t: "全部正常", s: `${checks.length} 项检查全部通过` };
+      ? { cls: "warn", t: "可用，有待完善", s: `${nWarn} 项注意` }
+      : { cls: "ok", t: "全部正常", s: `${nOk} 项正常${nOff ? ` · ${nOff} 项可选未配置` : ""}` };
   const html = `
     <div class="head">
       <div><h1>概览</h1><div class="sub">${d.devices.total} 台设备 · ${d.devices.online} 在线 · ${d.relays} 个中继 · ${d.tunnels.total} 条隧道</div></div>

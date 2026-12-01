@@ -2012,7 +2012,11 @@ async function pickPanelTunnel(account) {
 function setcfReadySafe() { return cfReady(); }
 
 /** 面板入口方式：隧道 or 直连（顺带给出隧道连接器数量，>1 说明可能回源到别的机器） */
+let optsCache = { at: 0, data: null };
+let modeCache = { at: 0, data: null };
+
 export async function panelMode() {
+  if (modeCache.data && Date.now() - modeCache.at < 15_000) return modeCache.data;
   const tid = setting("panel_tunnel_id");
   const host = setting("panel_tunnel_host");
   let connections = null;
@@ -2024,7 +2028,7 @@ export async function panelMode() {
   }
   let running = false;
   try { running = !!connectorStatus().running; } catch { /* ignore */ }
-  return {
+  const payload = {
     mode: tid ? "tunnel" : "direct",
     host: host || "",
     tunnelId: tid || "",
@@ -2032,6 +2036,8 @@ export async function panelMode() {
     connections,
     connectorRunning: running,
   };
+  modeCache = { at: Date.now(), data: payload };
+  return payload;
 }
 
 /** 连接器自检：二进制能不能跑、token 有没有、最近日志 */
@@ -2147,6 +2153,7 @@ export async function exposePanelViaTunnel(req, body = {}) {
   setting("panel_tunnel_id", tun.id);
   setting("panel_tunnel_host", host);
   setting("panel_tunnel_name", String(tun.name || ""));
+  optsCache = { at: 0, data: null }; modeCache = { at: 0, data: null };
   try { fs.writeFileSync(`${cfg.dataDir}/panel-tunnel`, "1"); } catch { /* ignore */ }
   let startErr = "";
   if (token) {
@@ -3271,6 +3278,7 @@ export async function api(req, res, url, body) {
   }
   if (url.pathname === "/api/panel/tunnel/options" && method === "GET") {
     if (!cfReady()) return { tunnels: [], current: setting("panel_tunnel_id") || "" };
+    if (optsCache.data && Date.now() - optsCache.at < 30_000) return optsCache.data;
     const account = cfAccount();
     const list = (await cf(`/accounts/${account}/cfd_tunnel?is_deleted=false&per_page=50`).catch(() => [])) || [];
     const out = [];
@@ -3281,7 +3289,9 @@ export async function api(req, res, url, body) {
       const hosts = (cfgT?.config?.ingress || []).map(r => r.hostname).filter(Boolean);
       out.push({ id: t.id, name: t.name, connections: conns.length, hosts });
     }
-    return { tunnels: out, current: setting("panel_tunnel_id") || "", dedicated: "awamesh-panel" };
+    const payload = { tunnels: out, current: setting("panel_tunnel_id") || "", dedicated: "awamesh-panel" };
+    optsCache = { at: Date.now(), data: payload };
+    return payload;
   }
   if (url.pathname === "/api/auto/setup" && method === "POST") {
     return await autoSetup(req);
