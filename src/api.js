@@ -2097,6 +2097,17 @@ export async function standbyScript(req) {
   L.push('command -v docker >/dev/null 2>&1 || { echo "先装 docker"; exit 1; }');
   L.push("docker compose version >/dev/null 2>&1 || { echo \"需要 docker compose\"; exit 1; }");
   L.push("");
+  L.push("# 如果本机已经在跑主控容器：先停掉它（A 恢复后被转正，要改当备机）");
+  L.push('if docker ps -a --format "{{.Names}}" 2>/dev/null | grep -qx "awamesh"; then');
+  L.push('  echo "检测到本机已有 awamesh 主控容器：停止它，把本机改为备机（原数据保留在 /opt/awamesh/data，可 docker start awamesh 回滚）"');
+  L.push('  docker update --restart=no awamesh >/dev/null 2>&1 || true');
+  L.push('  docker stop awamesh >/dev/null 2>&1 || true');
+  L.push('  for i in 1 2 3 4 5 6 7 8 9 10; do');
+  L.push('    ss -lun 2>/dev/null | grep -q ":51820 " || break');
+  L.push('    sleep 1');
+  L.push('  done');
+  L.push("fi");
+  L.push("");
   L.push("# 预检：51820/udp 必须是空闲的，否则容器起不来（典型：这台其实是主控）");
   L.push('if command -v ss >/dev/null 2>&1 && ss -lun 2>/dev/null | grep -q ":51820 "; then');
   L.push('  # 占用者如果就是自己的备机容器：说明已经装过，继续走更新流程，不要中止');

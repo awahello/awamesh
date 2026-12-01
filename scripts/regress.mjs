@@ -285,6 +285,7 @@ try {
     ok("预检能指出占用端口的容器", /docker ps --format .*grep 51820/.test(sh));
     ok("接管时连面板隧道、交还时断开", sh.includes("panel/tunnel/agent?token=$TOKEN") && sh.includes('start') && sh.includes('stop'));
     ok("转正时通知老主控降级", sh.includes("/api/standby/demote?token=$TOKEN"));
+    ok("装备机前先停本机旧主控", /docker stop awamesh/.test(sh) && /docker update --restart=no awamesh/.test(sh));
     ok("回切前会查询永不回切开关", /api\/standby\/agent\?token=\$TOKEN/.test(sh));
   } else {
     ok("备机脚本可下载", false);
