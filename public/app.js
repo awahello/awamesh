@@ -2270,6 +2270,7 @@ async function viewSettings(main) {
           <button class="btn primary" id="savePublicUrl">保存</button>
           <button class="btn" id="testPublicUrl">测一下</button>
           <button class="btn" id="panelTunnel">把面板也走隧道</button>
+          ${S.panelTunnelId ? `<button class="btn" id="panelTunnelReset">清除隧道配置</button>` : ""}
         </div>
         <div id="publicUrlOut"></div>
       </div>
@@ -2760,13 +2761,20 @@ async function viewSettings(main) {
     } catch (e) { toast(e.message, true); }
   };
 
+  const ptr = main.querySelector("#panelTunnelReset");
+  if (ptr) ptr.onclick = async () => {
+    if (!confirm("清除面板隧道配置？会停止容器内 cloudflared，并把域名改回 NPM/直连（DNS 需你自行改回 A 记录）。")) return;
+    try { await api("/api/panel/tunnel/reset", { method: "POST", body: "{}" }); toast("已清除，域名请指向 132.145.94.230"); renderView(); }
+    catch (e) { toast(e.message, true); }
+  };
+
   const pt = main.querySelector("#panelTunnel");
   if (pt) pt.onclick = async () => {
     if (!confirm("把面板域名改成 Cloudflare 隧道？\n\n会替换该域名的 DNS 记录（原来是 A 记录指向 NPM）。\n之后接管备机时域名不用切，隧道会自动接上。")) return;
     pt.disabled = true;
     try {
       const r = await api("/api/panel/tunnel", { method: "POST", body: "{}" });
-      toast(`已走隧道：${r.host} → ${String(r.tunnelId).slice(0, 8)}…（连接器已启动）`);
+      toast(`已走隧道：${r.host} → ${r.tunnelName || String(r.tunnelId).slice(0, 8)}（复用已有隧道，连接器已启动）`);
       renderView();
     } catch (e) { toast(e.message, true); }
     finally { pt.disabled = false; }
@@ -3554,6 +3562,7 @@ function openAddTunnel() {
     S.standbyActive = !!b.standbyActive;
     S.neverFailback = !!b.neverFailback;
     S.demoted = !!b.demoted;
+    S.panelTunnelId = b.panelTunnelId || "";
   } catch {
     S.authed = false;
   }

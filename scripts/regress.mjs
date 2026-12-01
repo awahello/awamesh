@@ -312,6 +312,9 @@ try {
   ok("自动直连开关可保存并回显", p2a.body.enabled === true && p2b.body.enabled === true, p2b.text.slice(0, 80));
   await req("/api/p2p/direct", { method: "POST", body: JSON.stringify({ enabled: false }) });
 
+  const ptr = await req("/api/panel/tunnel/reset", { method: "POST", body: "{}" });
+  ok("可清除面板隧道配置", ptr.status === 200 && ptr.body.ok === true, ptr.text.slice(0, 80));
+
   const pt = await req("/api/panel/tunnel", { method: "POST", body: "{}" });
   ok("面板隧道在条件不足时报错", pt.status >= 400 && /Cloudflare|域名/.test(pt.body.error || ""), pt.text.slice(0, 120));
 

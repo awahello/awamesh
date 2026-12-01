@@ -1966,6 +1966,21 @@ export function importBundle(bundle, mode = "replace") {
   return { ok: true, mode: replace ? "replace" : "merge", counts };
 }
 
+/** 面板隧道优先复用已有的：保存过的 > 名字含 awamesh > 账号里任意一条 > 才新建 */
+async function pickPanelTunnel(account) {
+  const list = (await cf(`/accounts/${account}/cfd_tunnel?is_deleted=false&per_page=50`).catch(() => [])) || [];
+  const live = list.filter(t => !t.deleted_at);
+  const saved = setting("panel_tunnel_id");
+  if (saved) {
+    const hit = live.find(t => t.id === saved);
+    if (hit) return hit;
+  }
+  const named = live.find(t => /awamesh/i.test(String(t.name || "")));
+  if (named) return named;
+  if (live.length) return live[0];
+  return ensureTunnel(account, "awamesh-panel");
+}
+
 /**
  * 把面板本身也发布到 Cloudflare 隧道。
  * 好处：接管时不用切 DNS——隧道 token 存在库里，备机起来后自动接同一条隧道，
@@ -1979,7 +1994,7 @@ export async function exposePanelViaTunnel(req) {
   if (!zone) throw new Error(`${host} 不在已托管的 Cloudflare zone 里`);
 
   const account = cfAccount();
-  const tun = await ensureTunnel(account, "awamesh-panel");
+  const tun = await pickPanelTunnel(account);
   await publishIngress(account, tun.id, host, `http://127.0.0.1:${cfg.port}`);
 
   // DNS 改成指向隧道的 CNAME（橙云，由 CF 回源到隧道）
@@ -2000,7 +2015,7 @@ export async function exposePanelViaTunnel(req) {
   setting("panel_tunnel_host", host);
   if (token) startConnector(token).catch(() => {});
   addEvent("settings", `面板已改走隧道：${host} → ${tun.id}`);
-  return { ok: true, host, tunnelId: tun.id, connector: connectorStatus() };
+  return { ok: true, host, tunnelId: tun.id, tunnelName: tun.name, connector: connectorStatus() };
 }
 
 /* ---------------- 主备高可用（B 方案）：备机热备 + 自动接管/回切 ---------------- */
@@ -2968,6 +2983,16 @@ export async function api(req, res, url, body) {
     setting("p2p_direct", on ? "1" : "0");
     addEvent("settings", on ? "已开启自动直连（失败自动回落控制台）" : "已关闭自动直连");
     return { ok: true, enabled: on };
+  }
+  if (url.pathname === "/api/panel/tunnel/reset" && method === "POST") {
+    setting("panel_tunnel_id", "");
+    setting("panel_tunnel_host", "");
+    try {
+      const { stopConnector } = await import("./connector.js");
+      await stopConnector();
+    } catch { /* ignore */ }
+    addEvent("settings", "已清除面板隧道配置（改回域名直连 / NPM）");
+    return { ok: true };
   }
   if (url.pathname === "/api/panel/tunnel" && method === "POST") {
     return await exposePanelViaTunnel(req);

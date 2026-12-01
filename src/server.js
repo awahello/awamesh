@@ -396,6 +396,7 @@ const server = http.createServer(async (req, res) => {
         })(),
         neverFailback: setting("standby_never_failback") === "1",
         demoted: setting("demoted") === "1",
+        panelTunnelId: setting("panel_tunnel_id") || "",
         needsLogin: true,
       });
     }
