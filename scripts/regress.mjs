@@ -296,6 +296,8 @@ try {
     ok("健康探测有直连兜底", sh.includes('http://$A_IP:18443/api/health'));
     ok("只有永不回切才降级老主控", sh.includes('NF0') && sh.includes('/api/standby/demote?token='));
     ok("回切前恢复老主控", sh.includes('/api/standby/undemote?token='));
+    ok("守护脚本防重入", sh.includes('flock -n 9'));
+    ok("切换有 10 分钟冷却", sh.includes('awa-lastflip'));
     ok("回切前会查询永不回切开关", /api\/standby\/agent\?token=\$TOKEN/.test(sh));
   } else {
     ok("备机脚本可下载", false);

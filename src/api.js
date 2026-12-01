@@ -2147,6 +2147,7 @@ export async function exposePanelViaTunnel(req, body = {}) {
   setting("panel_tunnel_id", tun.id);
   setting("panel_tunnel_host", host);
   setting("panel_tunnel_name", String(tun.name || ""));
+  try { fs.writeFileSync(`${cfg.dataDir}/panel-tunnel`, "1"); } catch { /* ignore */ }
   let startErr = "";
   if (token) {
     try { await startConnector(token); } catch (e) { startErr = e.message; }
@@ -2380,6 +2381,10 @@ export async function standbyScript(req) {
   L.push("#!/bin/sh");
   L.push("set -u");
   L.push(". /opt/awamesh-standby/agent.env");
+  L.push("# 防重入：cron 每分钟触发，上一轮没跑完就跳过");
+  L.push("if command -v flock >/dev/null 2>&1; then");
+  L.push("  exec 9>/tmp/awa-standby.lock; flock -n 9 || exit 0");
+  L.push("fi");
   L.push(`DIR=/opt/awamesh-standby`);
   L.push(`AUTO_FAILBACK=1`);
   L.push(`MISS=/tmp/awa-standby.miss`);
@@ -2498,8 +2503,17 @@ export async function standbyScript(req) {
   L.push('        log "从未成功同步过主控数据，拒绝接管（否则 WG 密钥不匹配会让所有节点掉线）"');
   L.push("        exit 0");
   L.push("      fi");
+  L.push('      LASTFLIP=$(cat /tmp/awa-lastflip 2>/dev/null || echo 0)');
+  L.push('      if [ $(( $(date +%s) - LASTFLIP )) -lt 600 ]; then');
+  L.push('        log "距上次切换不足 10 分钟，本轮不接管（防抖）"');
+  L.push("        exit 0");
+  L.push("      fi");
   L.push('      if flip "$ME"; then');
+  L.push('        date +%s > /tmp/awa-lastflip');
   L.push('        log "主控不可用，已接管：DNS -> $ME"');
+  L.push('        if [ ! -f "$DIR/data/panel-tunnel" ]; then');
+  L.push('          log "提示：面板未走隧道，接管后请把 awamesh 域名也指到本机（$ME）"');
+  L.push("        fi");
   L.push("      else");
   L.push('        log "接管失败：DNS 记录更新不成功（检查 Token 权限/zone），本轮不接管"');
   L.push('        exit 0');
@@ -3229,6 +3243,7 @@ export async function api(req, res, url, body) {
     } catch { /* 隧道已删就忽略 */ }
     setting("panel_tunnel_id", "");
     setting("panel_tunnel_host", "");
+    try { fs.unlinkSync(`${cfg.dataDir}/panel-tunnel`); } catch { /* ignore */ }
     try {
       const { stopConnector } = await import("./connector.js");
       await stopConnector();
