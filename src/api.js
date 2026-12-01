@@ -2244,6 +2244,8 @@ export async function standbyScript(req) {
   L.push('    if [ "$DNS_OK" = 1 ] && [ -n "$ME" ] && [ "$CUR" != "$ME" ] && [ "$LOCAL_OK" = "1" ]; then');
   L.push('      log "主控不可用，接管：DNS -> $ME"');
   L.push('      flip "$ME" || true');
+  L.push('      # 通知老主控降级（它若已恢复会收到；不在线则忽略）');
+  L.push('      [ -n "$A_IP" ] && curl -sS --max-time 5 -X POST "http://$A_IP:18443/api/standby/demote?token=$TOKEN" -H "Content-Type: application/json" --data "{}" >/dev/null 2>&1 || true');
   L.push('      touch "$DIR/data/standby-active" 2>/dev/null || true');
   L.push('      curl -sS --max-time 5 -X POST "http://127.0.0.1:18443/api/panel/tunnel/agent?token=$TOKEN" -H "Content-Type: application/json" --data "{\\"action\\":\\"start\\"}" >/dev/null 2>&1 || true');
   L.push("    fi");
@@ -2338,6 +2340,15 @@ export async function standbyApi(p, req, url, body) {
     }
     throw Object.assign(new Error("action 只能是 start / stop"), { status: 400 });
   }
+  if (p === "/api/standby/demote" && req.method === "POST") {
+    setting("demoted", "1");
+    try {
+      const { stopConnector } = await import("./connector.js");
+      await stopConnector();
+    } catch { /* ignore */ }
+    addEvent("settings", "收到备机接管通知：本机已降级，停止对外服务");
+    return { ok: true, demoted: true };
+  }
   if (p === "/api/standby/agent" && req.method === "GET") {
     return {
       neverFailback: setting("standby_never_failback") === "1",
@@ -2375,6 +2386,7 @@ export function standbyStatus(req) {
     names: standbyNames(String(req?.headers?.host || "")),
     cfReady: cfReady(),
     neverFailback: setting("standby_never_failback") === "1",
+    demoted: setting("demoted") === "1",
     isStandby: process.env.AWA_STANDBY === "1",
     // 接管中：守护脚本切换 DNS 到本机时会落这个标记，切回时删除
     active: process.env.AWA_STANDBY === "1" && fs.existsSync(`${cfg.dataDir}/standby-active`),
@@ -2910,6 +2922,11 @@ export async function api(req, res, url, body) {
     setting("standby_never_failback", on ? "1" : "0");
     addEvent("settings", on ? "已设为永不回切（接管后保持主控）" : "已恢复默认：主控恢复后自动回切");
     return { ok: true, neverFailback: on };
+  }
+  if (url.pathname === "/api/standby/undemote" && method === "POST") {
+    setting("demoted", "0");
+    addEvent("settings", "已手动恢复为主控");
+    return { ok: true, demoted: false };
   }
   if (url.pathname === "/api/standby/as-relay" && method === "POST") {
     return standbyAsRelay();

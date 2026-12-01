@@ -259,6 +259,10 @@ try {
   const ha = await req("/api/standby");
   ok("主备状态接口可用", ha.status === 200 && typeof ha.body.enabled === "boolean", ha.text.slice(0, 120));
   ok("主备状态带备机健康位", ha.body.standby && typeof ha.body.standby.ok === "boolean", ha.text.slice(0, 120));
+  ok("主备状态带降级标记", typeof ha.body.demoted === "boolean", ha.text.slice(0, 120));
+
+  const un = await req("/api/standby/undemote", { method: "POST", body: "{}" });
+  ok("可手动恢复为主控", un.status === 200 && un.body.demoted === false, un.text.slice(0, 120));
 
   const haCmd = await req("/api/standby/command", { method: "POST", body: "{}" });
   ok("能生成备机安装命令", haCmd.status === 200 && /\/standby\.sh\?key=/.test(haCmd.body.command || ""), haCmd.text.slice(0, 160));
@@ -280,6 +284,7 @@ try {
     ok("安装前清理旧容器", /docker compose down --remove-orphans/.test(sh));
     ok("预检能指出占用端口的容器", /docker ps --format .*grep 51820/.test(sh));
     ok("接管时连面板隧道、交还时断开", sh.includes("panel/tunnel/agent?token=$TOKEN") && sh.includes('start') && sh.includes('stop'));
+    ok("转正时通知老主控降级", sh.includes("/api/standby/demote?token=$TOKEN"));
     ok("回切前会查询永不回切开关", /api\/standby\/agent\?token=\$TOKEN/.test(sh));
   } else {
     ok("备机脚本可下载", false);

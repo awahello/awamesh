@@ -196,7 +196,19 @@ async function renderView(silent = false) {
   } catch (err) {
     main.innerHTML = `<div class="card"><b>加载失败</b><p class="muted">${esc(err.message)}</p></div>`;
   }
+  if (S.demoted) main.insertAdjacentHTML("afterbegin", demoteBanner());
   if (S.backend === "mock") main.insertAdjacentHTML("afterbegin", mockBanner());
+}
+
+function demoteBanner() {
+  return `<div class="card" style="border-color:var(--warn);margin-bottom:12px">
+    <b>本机已被备机接管（已降级）</b>
+    <div class="muted" style="margin-top:6px;font-size:12px">
+      备机已转正并通知本机停止对外服务。本机不再连接面板隧道，避免两个实例同时写入。
+      如果确认要夺回控制权，请先停掉备机容器，再点下面的按钮。
+    </div>
+    <div style="margin-top:8px"><button class="btn" id="undemote">恢复为主控</button></div>
+  </div>`;
 }
 
 function mockBanner() {
@@ -2728,6 +2740,13 @@ async function viewSettings(main) {
     try { await navigator.clipboard.writeText(cmd); toast("已复制，在服务器上执行即可"); }
     catch { toast("复制失败，请手动选择", true); }
   };
+  const ud = main.querySelector("#undemote");
+  if (ud) ud.onclick = async () => {
+    if (!confirm("确认备机已经停止服务？否则两台会同时对外，数据可能不一致。")) return;
+    try { await api("/api/standby/undemote", { method: "POST", body: "{}" }); location.reload(); }
+    catch (e) { toast(e.message, true); }
+  };
+
   const pt = main.querySelector("#panelTunnel");
   if (pt) pt.onclick = async () => {
     if (!confirm("把面板域名改成 Cloudflare 隧道？\n\n会替换该域名的 DNS 记录（原来是 A 记录指向 NPM）。\n之后接管备机时域名不用切，隧道会自动接上。")) return;
@@ -3521,6 +3540,7 @@ function openAddTunnel() {
     S.role = b.role || "primary";
     S.standbyActive = !!b.standbyActive;
     S.neverFailback = !!b.neverFailback;
+    S.demoted = !!b.demoted;
   } catch {
     S.authed = false;
   }

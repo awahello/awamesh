@@ -395,6 +395,7 @@ const server = http.createServer(async (req, res) => {
           try { return fs.existsSync(`${cfg.dataDir}/standby-active`); } catch { return false; }
         })(),
         neverFailback: setting("standby_never_failback") === "1",
+        demoted: setting("demoted") === "1",
         needsLogin: true,
       });
     }
@@ -754,7 +755,7 @@ ensureAdminCredential();
 // 面板已发布到隧道时：重启/接管后自动接上同一条隧道。
 // 关键：备机在「未接管」时绝不能连面板隧道 —— 否则用户会写进备机，
 // 而备机每分钟被主控 bundle 覆盖，等于写入丢失。
-if (setting("panel_tunnel_id") && (process.env.AWA_STANDBY !== "1" || fs.existsSync(`${cfg.dataDir}/standby-active`))) {
+if (setting("panel_tunnel_id") && setting("demoted") !== "1" && (process.env.AWA_STANDBY !== "1" || fs.existsSync(`${cfg.dataDir}/standby-active`))) {
   (async () => {
     try {
       const { cfEnabled, cfAccount, tunnelToken } = await import("./cloudflare.js");
