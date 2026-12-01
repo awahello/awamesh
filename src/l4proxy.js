@@ -1,5 +1,5 @@
 import net from "node:net";
-import { listSites, pickTarget } from "./proxy.js";
+import { listSites, pickTarget, markHealth } from "./proxy.js";
 
 /**
  * L4 透传反代：只按 Host 选出后端，然后把 TCP 字节原样双向转发。
@@ -87,7 +87,7 @@ async function route(client, head) {
 
     const ok = await new Promise((resolve) => {
       const up = net.connect({ host: u.hostname, port: Number(u.port) || 80 }, () => {
-        state.health.set(`${site.id}|${t}`, true);
+        markHealth(site.id, t, true);
         // 透传场景同样要关 Nagle：否则小请求会被攒包，交互明显变慢
         try { up.setNoDelay(true); client.setNoDelay(true); } catch { /* ignore */ }
         up.write(out);
@@ -96,7 +96,7 @@ async function route(client, head) {
         client.resume();
         resolve(true);
       });
-      up.on("error", () => { state.health.set(`${site.id}|${t}`, false); try { up.destroy(); } catch { /* ignore */ } resolve(false); });
+      up.on("error", () => { markHealth(site.id, t, false); try { up.destroy(); } catch { /* ignore */ } resolve(false); });
       up.setTimeout(8000, () => { try { up.destroy(); } catch { /* ignore */ } resolve(false); });
     });
     if (ok) return;

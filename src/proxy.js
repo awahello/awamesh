@@ -297,6 +297,11 @@ export function stopProxy() {
   state.server = null;
 }
 
+/** 供 L4 透传复用同一份健康状态：主备切换才不会把死源站当健康 */
+export function markHealth(siteId, target, ok) {
+  state.health.set(`${siteId}|${target}`, !!ok);
+}
+
 export function proxyStatus() {
   return { running: !!state.server, port: state.port, sites: listSites().length };
 }

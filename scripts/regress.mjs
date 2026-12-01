@@ -141,6 +141,13 @@ try {
   ok("反代缓存 DNS 解析", /function cachedLookup/.test(pxPerf));
   ok("反代关 Nagle", /setNoDelay\(true\)/.test(pxPerf));
 
+  // ---- 回归 34：默认值与回显一致 / 定时器不叠加 / L4 共享健康 ----
+  ok("改写开关回显与运行时同口径", /rewriteInternal: setting\("rewrite_internal"\) !== "0"/.test(apisrcPurge));
+  ok("保留 Host 回显与运行时同口径", /keepHost: setting\("keep_host"\) !== "0"/.test(apisrcPurge));
+  ok("流量日志定时器先清再设", /clearInterval\(S\.timer\);\s*\/\/ 静默刷新/.test(fs.readFileSync("public/app.js", "utf8")));
+  ok("L4 复用主反代健康状态", /markHealth\(site\.id, t,/.test(fs.readFileSync("src/l4proxy.js", "utf8")));
+  ok("控制台公钥有回退", /async function consolePublicKey/.test(apisrcPurge));
+
   // ---- 回归 29：上游域名（应用按域名选模板）----
   ok("反代支持 upstreamHost", /opts\.upstreamHost/.test(fs.readFileSync("src/proxy.js", "utf8")));
   ok("sites 有 upstream_host 列", /ALTER TABLE sites ADD COLUMN upstream_host/.test(fs.readFileSync("src/db.js", "utf8")));

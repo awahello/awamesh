@@ -372,6 +372,7 @@ async function viewTraffic(main) {
     </div>`;
 
   main.querySelector('[data-act="refresh"]').onclick = () => renderView();
+  clearInterval(S.timer);   // 静默刷新会反复进这个函数，不清会叠加定时器
   S.timer = setInterval(() => { if (S.view === "traffic") renderView(true); }, 8000);
 }
 
@@ -1583,15 +1584,15 @@ async function viewSites(main) {
 
     <div class="card" style="margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <b style="font-size:12.5px">监听端口</b>
-      <input id="pxPort" type="number" min="1" max="65535" value="${esc(String(d.port || 8080))}" style="width:100px;padding:6px 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
+      <input id="pxPort" type="number" min="1" max="65535" value="${esc(String(d.port || 18080))}" style="width:100px;padding:6px 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
       <button class="btn sm" id="pxPortSave">保存并重启</button>
-      <span class="dim" style="font-size:11px">当前 <span class="mono">${esc(String(d.port || 8080))}</span>（compose 里要同步映射）</span>
+      <span class="dim" style="font-size:11px">当前 <span class="mono">${esc(String(d.port || 18080))}</span>（compose 里要同步映射）</span>
       <span style="flex:1"></span>
       <label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer">
         <input type="checkbox" id="pxHttps" ${d.forceHttps !== false ? "checked" : ""}> 纠正 http→https 资源（推荐开）
       </label>
       <label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer">
-        <input type="checkbox" id="pxRewrite" ${d.rewriteInternal ? "checked" : ""}> 改写内网绝对地址（默认关）
+        <input type="checkbox" id="pxRewrite" ${d.rewriteInternal ? "checked" : ""}> 改写内网绝对地址（默认开）
       </label>
       <label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer" title="完全按 0.38.x 的方式透传，用于对比是不是反代改坏的">
         <input type="checkbox" id="pxCompat" ${d.compatMode ? "checked" : ""}> 兼容模式（纯透传，不做任何改写）
@@ -1600,7 +1601,7 @@ async function viewSites(main) {
 
     <div class="card" style="margin-bottom:12px">
       <div class="card-h"><b>新建</b><span>${d.running ? "监听 :" + d.port : "未启动"}</span></div>
-      ${d.running ? "" : `<div class="dim" style="font-size:11.5px;margin-bottom:10px;color:var(--warn)">聚合入口没起来：检查容器是否映射了 ${d.port || 8080} 端口（compose 里加 "8080:8080"）</div>`}
+      ${d.running ? "" : `<div class="dim" style="font-size:11.5px;margin-bottom:10px;color:var(--warn)">聚合入口没起来：检查容器是否映射了 ${d.port || 18080} 端口（compose 里加 "${d.port || 18080}:${d.port || 18080}"）</div>`}
       <datalist id="stHostList">${hostPool.map(h => `<option value="${esc(h)}"></option>`).join("")}</datalist>
       <div class="dim" style="font-size:10.5px;margin:2px 0 0">列表只是建议（CF 托管域名 + 已有入口），<b>可以直接输入任意域名</b></div>
       <div style="display:grid;grid-template-columns:1.4fr 1fr 0.7fr 0.9fr;gap:12px">
@@ -1698,7 +1699,7 @@ async function viewSites(main) {
         return `<div class="card" style="margin-top:12px;border-color:var(--warn)">
           <b style="font-size:12.5px">直连模式需要在 docker-compose.yml 里映射这些端口</b>
           <div class="code block" style="margin-top:8px">    ports:
-${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
+${need.map(p => `      - "${p}:${d.port || 18080}"`).join("\n")}</div>
           <div class="dim" style="font-size:11px;margin-top:6px">
             装了 <span class="mono">awamesh-ports</span> 的话不用改 compose，宿主机自动把上面这些端口重定向到 <span class="mono">:${d.port || 18080}</span>；
             云主机仍需在安全列表放行这些 TCP 端口。
@@ -1706,8 +1707,8 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
         </div>`;
       })()}
       <p class="dim" style="font-size:11px;margin:12px 0 0">
-        用法：DNS 把域名指到本机 → 容器映射 <code>:${d.port || 8080}</code> → 访问域名即可。
-        也可以把「发布服务」或 Cloudflare 隧道的源站直接填 <code>http://127.0.0.1:${d.port || 8080}</code>，由这里再分发。
+        用法：DNS 把域名指到本机 → 容器映射 <code>:${d.port || 18080}</code> → 访问域名即可。
+        也可以把「发布服务」或 Cloudflare 隧道的源站直接填 <code>http://127.0.0.1:${d.port || 18080}</code>，由这里再分发。
       </p>
     </div>`;
 
@@ -1723,7 +1724,7 @@ ${need.map(p => `      - "${p}:${d.port || 8080}"`).join("\n")}</div>
     if (hostLbl) hostLbl.textContent = tunnel ? "对外域名（自动 CNAME 到隧道）" : "对外域名（A 记录指到本机）";
     if (exHint) exHint.innerHTML = tunnel
       ? "隧道模式：不需要开端口，CF 自动发证书；源站固定由本机反代分发"
-      : `直连模式：需要在 compose 里映射 <code>${exPort.value}:${d.port || 8080}</code>，云主机安全组也要放行 TCP ${exPort.value}`;
+      : `直连模式：需要在 compose 里映射 <code>${exPort.value}:${d.port || 18080}</code>，云主机安全组也要放行 TCP ${exPort.value}`;
   };
   if (exSel) { exSel.onchange = syncExpose; exPort.onchange = syncExpose; syncExpose(); }
 

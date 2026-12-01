@@ -188,6 +188,23 @@ function rowMeshIp(r) {
   return r.mesh_ip && String(r.mesh_ip).includes(".");
 }
 
+/**
+ * 控制台自己的 WG 公钥：优先读内核，读不到（wg 没装好 / 一时失败 / 非 Linux 开发机）
+ * 就回退到库里保存的 builtin 公钥。
+ * 不回退的话 state 脚本会一条对端下发都没有 —— 节点等于拿不到控制台入口。
+ */
+async function consolePublicKey() {
+  const live = isManaged() ? await wg.selfPublicKey().catch(() => "") : "";
+  if (live) return live;
+  try {
+    const pf = backend().profile ? (backend().profile() || {}) : {};
+    if (pf.mode === "custom") return "";                 // 自定义服务端时控制台不是 WG 服务端
+    return String(pf.builtin?.serverPub || pf.serverPub || setting("wg_server_pub") || "");
+  } catch {
+    return setting("wg_server_pub") || "";
+  }
+}
+
 export async function peersForNode(nodeToken, hostHeader) {
   const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
   const self = db.prepare("SELECT * FROM devices d WHERE d.node_token = ?").get(hash);
@@ -258,7 +275,7 @@ export async function peersForNode(nodeToken, hostHeader) {
   // hub 模式：普通节点只保留「控制台」这一个对端（allowed-ips 覆盖整个 mesh）。
   // 多个 /32 对端并存时，内核会按最具体的路由选 peer，很容易出现「某几台通、某几台不通」，
   // 收敛成一个对端后行为完全确定。
-  const serverPubOnly = isManaged() ? await wg.selfPublicKey().catch(() => "") : "";
+  const serverPubOnly = await consolePublicKey();
   if (serverPubOnly && !String(self.roles || "").includes("hub")) {
     const routes = db.prepare("SELECT routes FROM devices WHERE revoked_at IS NULL AND IFNULL(routes,'') != ''").all()
       .flatMap(r => splitRoutes(r.routes));
@@ -284,7 +301,7 @@ export async function peersForNode(nodeToken, hostHeader) {
 
   // 关键：把「控制台自己」也作为一个对端下发。
   // 否则节点同步时会把部署时写入的控制台 peer 当成"控制台不认的"删掉，从此谁也连不上控制台。
-  const serverPub = isManaged() ? await wg.selfPublicKey().catch(() => "") : "";
+  const serverPub = await consolePublicKey();
   if (serverPub && !peers.some(x => x.publicKey === serverPub)) {
     peers.unshift({
       name: "控制台",
@@ -2263,7 +2280,8 @@ export async function api(req, res, url, body) {
   }
 
   if (url.pathname === "/api/sites" && method === "GET") {
-    return { ...proxyStatus(), rewriteInternal: setting("rewrite_internal") === "1", forceHttps: setting("force_https") !== "0", keepHost: setting("keep_host") === "1", compatMode: setting("compat_mode") === "1", sites: listSites() };
+    // 回显必须和 server.js 的启动逻辑同口径（未设置时：改写开、保留 Host 开、兼容模式关）
+    return { ...proxyStatus(), rewriteInternal: setting("rewrite_internal") !== "0", forceHttps: setting("force_https") !== "0", keepHost: setting("keep_host") !== "0", compatMode: setting("compat_mode") === "1", sites: listSites() };
   }
 
   if (url.pathname === "/api/sites" && method === "POST") {
