@@ -95,11 +95,23 @@ export function healthChecks(devices, req) {
   add("wg", "控制台 WireGuard", managed && setting("wg_server_pub") ? "ok" : "warn",
     managed ? (setting("wg_server_pub") ? "接口已托管，可作为默认服务端" : "密钥还没生成") : "未托管（只跑面板）");
 
+  // 中继分两类：DERP（Tailscale 兜底）与 frp 接入入口；内置中继就是控制台自己，不算「外部入口」
   const relays = db.prepare("SELECT * FROM relays WHERE enabled = 1").all();
-  const relayReady = relays.filter(r => r.borrow_ready && r.borrow_port).length;
-  add("relay", "中继入口",
-    relays.length === 0 ? "warn" : (relayReady ? "ok" : "bad"),
-    relays.length ? `${relayReady}/${relays.length} 可用` : "未配置（可选，用于接入）");
+  const ext = relays.filter(r => r.id !== "r_builtin" && r.kind !== "builtin");
+  const derp = ext.filter(r => (r.kind || "derp") === "derp");
+  const frp = ext.filter(r => (r.kind || "derp") !== "derp");
+  const tNow = now();
+  const derpUp = derp.filter(r => r.state === "online" || (r.last_health && tNow - r.last_health < 300)).length;
+  const frpUp = frp.filter(r => r.borrow_ready && r.borrow_port).length;
+  const relayLevel = ext.length === 0 ? "warn" : ((derp.length === 0 || derpUp > 0) && (frp.length === 0 || frpUp > 0) ? "ok" : "warn");
+  add("relay", "中继",
+    relayLevel,
+    ext.length === 0
+      ? "只有内置控制台入口；外部中继是可选的备用接入点"
+      : [
+        derp.length ? `DERP ${derpUp}/${derp.length} 在线` : "",
+        frp.length ? `接入入口 ${frpUp}/${frp.length} 可用` : "",
+      ].filter(Boolean).join(" · ") + (frp.length && !frpUp ? "（接入入口需装 frps 才生效）" : ""));
 
   const hubs = live.filter(d => String(d.roles || "").includes("hub"));
   const hubReady = hubs.filter(d => d.endpoint).length;
