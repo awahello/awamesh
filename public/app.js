@@ -2272,7 +2272,7 @@ async function viewSettings(main) {
           <button class="btn" id="testPublicUrl">测一下</button>
           <select id="panelTunnelSel" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
             <option value="">awamesh-panel（专属，推荐）</option>
-            ${(ptOpts.tunnels || []).map(t => `<option value="${esc(t.id)}" ${ptOpts.current === t.id ? "selected" : ""}>${esc(t.name)}（${t.connections} 个连接器）</option>`).join("")}
+            ${(ptOpts.tunnels || []).map(t => `<option value="${esc(t.id)}" ${ptOpts.current === t.id ? "selected" : ""}>${esc(t.name)}（${t.connections} 连接器 / ${(t.hosts || []).length} 条路由）</option>`).join("")}
           </select>
           <button class="btn" id="panelTunnel">把面板也走隧道</button>
           ${S.panelTunnelId ? `<button class="btn" id="panelTunnelReset">清除隧道配置</button>` : ""}
@@ -2780,7 +2780,10 @@ async function viewSettings(main) {
     try {
       const sel = main.querySelector("#panelTunnelSel");
       const r = await api("/api/panel/tunnel", { method: "POST", body: JSON.stringify({ tunnelId: sel ? sel.value : "" }) });
-      toast(`已走隧道：${r.host} → ${r.tunnelName || String(r.tunnelId).slice(0, 8)}（复用已有隧道，连接器已启动）`);
+      toast(`已走隧道：${r.host} → ${r.tunnelName || String(r.tunnelId).slice(0, 8)}（连接器已启动）`);
+      if (r.otherHosts && r.otherHosts.length) {
+        setTimeout(() => toast(`注意：该隧道还有 ${r.otherHosts.join(", ")}，它们的后端如果在别的机器上，可能打不开`, true), 1200);
+      }
       renderView();
     } catch (e) { toast(e.message, true); }
     finally { pt.disabled = false; }

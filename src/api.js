@@ -2014,8 +2014,11 @@ export async function exposePanelViaTunnel(req, body = {}) {
     if (!tun) throw new Error("选中的隧道不存在或已删除");
     // 复用它人的隧道会把 127.0.0.1 回源到那台机器，必须提醒
     const conns = (await cf(`/accounts/${account}/cfd_tunnel/${tun.id}/connections`).catch(() => [])) || [];
-    if (conns.length > 0) {
-      addEvent("settings", `注意：隧道 ${tun.name} 已有 ${conns.length} 个连接器，面板可能回源到别的机器`);
+    const cfg = await cf(`/accounts/${account}/cfd_tunnel/${tun.id}/configurations`).catch(() => null);
+    const others = ((cfg?.config?.ingress || []).map(r => r.hostname).filter(Boolean))
+      .filter(h => h !== host);
+    if (conns.length > 0 || others.length > 0) {
+      addEvent("settings", `注意：隧道 ${tun.name} 已有 ${conns.length} 个连接器、${others.length} 条其它路由`);
     }
   }
   tun = tun || await pickPanelTunnel(account);
@@ -2039,7 +2042,12 @@ export async function exposePanelViaTunnel(req, body = {}) {
   setting("panel_tunnel_host", host);
   if (token) startConnector(token).catch(() => {});
   addEvent("settings", `面板已改走隧道：${host} → ${tun.id}`);
-  return { ok: true, host, tunnelId: tun.id, tunnelName: tun.name, connector: connectorStatus() };
+  const cfg2 = await cf(`/accounts/${account}/cfd_tunnel/${tun.id}/configurations`).catch(() => null);
+  const otherHosts = ((cfg2?.config?.ingress || []).map(r => r.hostname).filter(Boolean)).filter(h => h !== host);
+  return {
+    ok: true, host, tunnelId: tun.id, tunnelName: tun.name,
+    otherHosts, connector: connectorStatus(),
+  };
 }
 
 /* ---------------- 主备高可用（B 方案）：备机热备 + 自动接管/回切 ---------------- */
@@ -3052,7 +3060,9 @@ export async function api(req, res, url, body) {
     for (const t of list) {
       if (t.deleted_at) continue;
       const conns = (await cf(`/accounts/${account}/cfd_tunnel/${t.id}/connections`).catch(() => [])) || [];
-      out.push({ id: t.id, name: t.name, connections: conns.length });
+      const cfgT = await cf(`/accounts/${account}/cfd_tunnel/${t.id}/configurations`).catch(() => null);
+      const hosts = (cfgT?.config?.ingress || []).map(r => r.hostname).filter(Boolean);
+      out.push({ id: t.id, name: t.name, connections: conns.length, hosts });
     }
     return { tunnels: out, current: setting("panel_tunnel_id") || "", dedicated: "awamesh-panel" };
   }
