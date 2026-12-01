@@ -316,6 +316,9 @@ try {
   ok("自动直连开关可保存并回显", p2a.body.enabled === true && p2b.body.enabled === true, p2b.text.slice(0, 80));
   await req("/api/p2p/direct", { method: "POST", body: JSON.stringify({ enabled: false }) });
 
+  const pdiag = await req("/api/panel/diagnose");
+  ok("面板入口诊断可用", pdiag.status === 200 && typeof pdiag.body.host === "string" && Array.isArray(pdiag.body.hints), pdiag.text.slice(0, 100));
+
   const ptr = await req("/api/panel/tunnel/reset", { method: "POST", body: "{}" });
   ok("可清除面板隧道配置", ptr.status === 200 && ptr.body.ok === true, ptr.text.slice(0, 80));
 

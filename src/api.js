@@ -1999,6 +1999,45 @@ async function pickPanelTunnel(account) {
  * 好处：接管时不用切 DNS——隧道 token 存在库里，备机起来后自动接同一条隧道，
  * Cloudflare 会把请求分给活着的那个连接器。
  */
+/** 面板入口诊断：DNS → 隧道 → 连接器，三层逐层看，指出断在哪 */
+export async function panelDiagnose(req) {
+  const host = String(req?.headers?.host || "").split(":")[0];
+  const out = { host, dns: null, tunnel: null, local: null, hints: [] };
+  try { out.local = connectorStatus(); } catch { out.local = { running: false }; }
+
+  if (cfReady()) {
+    try {
+      const zone = await zoneFor(host);
+      if (zone) {
+        const list = (await cf(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(host)}`)) || [];
+        const rec = list.find(r => r.name === host);
+        if (rec) out.dns = { type: rec.type, content: rec.content, proxied: !!rec.proxied };
+      }
+    } catch { /* ignore */ }
+    const tid = setting("panel_tunnel_id");
+    if (tid) {
+      try {
+        const conns = (await cf(`/accounts/${cfAccount()}/cfd_tunnel/${tid}/connections`)) || [];
+        out.tunnel = { id: tid, host: setting("panel_tunnel_host") || "", connections: conns.length };
+      } catch { out.tunnel = { id: tid, host: setting("panel_tunnel_host") || "", connections: -1 }; }
+    }
+  }
+
+  if (out.dns && out.dns.type === "CNAME" && /cfargotunnel\.com$/.test(out.dns.content) && out.tunnel && out.tunnel.connections === 0) {
+    out.hints.push("域名指向隧道，但这条隧道没有连接器 → 打开会报 1033。点「启动连接器」或把 DNS 改回 A 记录");
+  }
+  if (out.dns && out.dns.type === "A" && !out.local?.running) {
+    out.hints.push("域名走 A 记录（NPM/直连），主控挂掉后需要手动改 DNS 或改用隧道");
+  }
+  if (out.tunnel && out.tunnel.connections > 1) {
+    out.hints.push(`这条隧道有 ${out.tunnel.connections} 个连接器，可能回源到别的机器（例如备机）`);
+  }
+  if (!out.tunnel && out.local?.running) {
+    out.hints.push("本地连接器在跑，但没有保存隧道 id：点「把面板也走隧道」重新绑定");
+  }
+  return out;
+}
+
 export async function exposePanelViaTunnel(req, body = {}) {
   if (!cfReady()) throw new Error("先配 Cloudflare Token 与 Account ID");
   const host = String(req?.headers?.host || "").split(":")[0];
@@ -3034,6 +3073,13 @@ export async function api(req, res, url, body) {
     addEvent("settings", on ? "已开启自动直连（失败自动回落控制台）" : "已关闭自动直连");
     return { ok: true, enabled: on };
   }
+  if (url.pathname === "/api/panel/tunnel/start" && method === "POST") {
+    if (!setting("panel_tunnel_id")) throw new Error("还没绑定隧道，先点「把面板也走隧道」");
+    const token = await tunnelToken(cfAccount(), setting("panel_tunnel_id"));
+    if (!token) throw new Error("取不到隧道 token（Token 权限不足或隧道已删）");
+    startConnector(token).catch(() => {});
+    return { ok: true, connector: connectorStatus() };
+  }
   if (url.pathname === "/api/panel/tunnel/reset" && method === "POST") {
     try {
       const tid = setting("panel_tunnel_id");
@@ -3051,6 +3097,9 @@ export async function api(req, res, url, body) {
   }
   if (url.pathname === "/api/panel/tunnel" && method === "POST") {
     return await exposePanelViaTunnel(req, body || {});
+  }
+  if (url.pathname === "/api/panel/diagnose" && method === "GET") {
+    return await panelDiagnose(req);
   }
   if (url.pathname === "/api/panel/tunnel/options" && method === "GET") {
     if (!cfReady()) return { tunnels: [], current: setting("panel_tunnel_id") || "" };

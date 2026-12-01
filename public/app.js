@@ -2275,6 +2275,7 @@ async function viewSettings(main) {
             ${(ptOpts.tunnels || []).map(t => `<option value="${esc(t.id)}" ${ptOpts.current === t.id ? "selected" : ""}>${esc(t.name)}（${t.connections} 连接器 / ${(t.hosts || []).length} 条路由）</option>`).join("")}
           </select>
           <button class="btn" id="panelTunnel">把面板也走隧道</button>
+          <button class="btn" id="panelDiag">诊断面板入口</button>
           ${S.panelTunnelId ? `<button class="btn" id="panelTunnelReset">清除隧道配置</button>` : ""}
         </div>
         <div id="publicUrlOut"></div>
@@ -2764,6 +2765,37 @@ async function viewSettings(main) {
       toast(r.enabled ? "已开启自动直连：握手成功的对端会走直连，失败自动回落" : "已关闭自动直连");
       renderView();
     } catch (e) { toast(e.message, true); }
+  };
+
+  const pd = main.querySelector("#panelDiag");
+  if (pd) pd.onclick = async () => {
+    pd.disabled = true;
+    try {
+      const r = await api("/api/panel/diagnose");
+      const out = main.querySelector("#publicUrlOut");
+      out.innerHTML = `
+        <div class="rows" style="margin-top:10px">
+          <div class="row" style="grid-template-columns:110px 1fr"><span class="dim">域名 DNS</span><span class="mono">${r.dns ? `${esc(r.dns.type)} → ${esc(r.dns.content)}${r.dns.proxied ? "（橙云）" : "（灰云）"}` : "查不到"}</span></div>
+          <div class="row" style="grid-template-columns:110px 1fr"><span class="dim">隧道</span><span class="mono">${r.tunnel ? `${esc(r.tunnel.host || r.tunnel.id.slice(0, 8))} · ${r.tunnel.connections} 个连接器` : "未绑定"}</span></div>
+          <div class="row" style="grid-template-columns:110px 1fr"><span class="dim">本地连接器</span><span class="mono">${r.local && r.local.running ? "运行中" : "未运行"}</span></div>
+        </div>
+        ${(r.hints || []).map(h => `<div style="margin-top:6px;color:var(--warn);font-size:12px">• ${esc(h)}</div>`).join("")}
+        <div style="display:flex;gap:8px;margin-top:8px">
+          ${r.tunnel ? `<button class="btn" id="pdStart">启动连接器</button>` : ""}
+          ${r.tunnel ? `<button class="btn" id="pdReset">清除隧道配置</button>` : ""}
+        </div>`;
+      const st = out.querySelector("#pdStart");
+      if (st) st.onclick = async () => {
+        try { await api("/api/panel/tunnel/start", { method: "POST", body: "{}" }); toast("已启动连接器，10 秒后再诊断一次"); }
+        catch (e) { toast(e.message, true); }
+      };
+      const rs = out.querySelector("#pdReset");
+      if (rs) rs.onclick = async () => {
+        try { await api("/api/panel/tunnel/reset", { method: "POST", body: "{}" }); toast("已清除隧道配置"); renderView(); }
+        catch (e) { toast(e.message, true); }
+      };
+    } catch (e) { toast(e.message, true); }
+    finally { pd.disabled = false; }
   };
 
   const ptr = main.querySelector("#panelTunnelReset");
