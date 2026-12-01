@@ -548,6 +548,136 @@ export function connectionHistory(deviceId, days = 3) {
   return rows.reverse();
 }
 
+/**
+ * 流量日志：把「谁 → 谁 / 走的哪条路 / 多快 / 累计多少」整理成一张人眼能看懂的表。
+ *
+ * 数据来源都是真实的：
+ *   conn_samples  —— 每分钟采样一次 wg dump（endpoint / handshake / rx / tx / path）
+ *   devices       —— 角色（node/hub/gateway/relay）、mesh 地址、上报地址
+ *   wg_peers      —— 对端公钥与 allowed-ips（决定路由表）
+ *   relays        —— 中继入口（borrow_ready 的才真的能用）
+ *   sites/tunnels —— 聚合入口与 Cloudflare 隧道
+ */
+export function trafficSnapshot() {
+  const t = now();
+  const devices = db.prepare(`SELECT d.*, p.public_key FROM devices d
+    LEFT JOIN wg_peers p ON p.device_id = d.id
+    WHERE d.revoked_at IS NULL ORDER BY d.name`).all();
+  const relays = db.prepare("SELECT * FROM relays WHERE enabled = 1").all();
+  const relayHosts = relays
+    .map(r => ({ name: r.name, host: String(r.addr || "").split(":")[0], ready: !!r.borrow_ready }))
+    .filter(r => r.host);
+  const sites = db.prepare("SELECT * FROM sites").all();
+  const tunnels = db.prepare("SELECT * FROM tunnels").all();
+
+  const roleOf = (d) => {
+    const r = String(d.roles || "node");
+    if (r.includes("hub")) return "Hub";
+    if (r.includes("gateway")) return "网关";
+    if (r.includes("relay")) return "中继";
+    return "节点";
+  };
+
+  const links = devices.map((d) => {
+    const [cur, prev] = db.prepare("SELECT * FROM conn_samples WHERE device_id = ? ORDER BY at DESC LIMIT 2").all(d.id);
+    const rx = cur?.rx || 0, tx = cur?.tx || 0;
+    const dt = prev ? Math.max(1, cur.at - prev.at) : 0;
+    const delta = prev ? Math.max(0, (rx + tx) - ((prev.rx || 0) + (prev.tx || 0))) : 0;
+    const rate = dt ? delta / dt : 0;                     // 字节/秒
+    const endpoint = cur?.endpoint || d.endpoint || d.reported_endpoint || "";
+    const host = String(endpoint).split(":")[0];
+    const handshake = cur?.handshake || 0;
+    const age = handshake ? Math.max(0, t - handshake) : null;
+    // 「在线」= 握手 180s 内 或 HTTP 上报 180s 内（和概览口径一致）
+    const hitAge = d.last_hit ? t - d.last_hit : null;
+    const online = (age !== null && age < 180) || (hitAge !== null && hitAge < 180);
+
+    // 方式判定（按优先级）：Tailscale 兜底 > 中继入口 > 直连 > 经控制台
+    let method = "经控制台", via = "控制台 Hub", tone = "info";
+    if (d.via_ts) { method = "Tailscale"; via = "DERP 兜底"; tone = "warn"; }
+    else {
+      const r = relayHosts.find(x => x.host && x.host === host);
+      if (r && r.ready) { method = "中继"; via = r.name; tone = "info"; }
+      else if (cur?.path === "direct") { method = "直连"; via = "P2P"; tone = "ok"; }
+      else if (cur?.path === "relay") { method = "经控制台"; via = "控制台 Hub"; tone = "info"; }
+    }
+
+    const health = d.via_ts ? "Tailscale"
+      : (online
+        ? (age !== null && age < 180 ? "在线" : "心跳在线")
+        : "离线");
+
+    return {
+      id: d.id,
+      name: d.name,
+      role: roleOf(d),
+      meshIp: d.mesh_ip || "",
+      endpoint,
+      method,
+      via,
+      tone,
+      age,
+      rx,
+      tx,
+      rate,
+      handshake,
+      health,
+      lanCidr: d.lan_cidr || "",
+      routes: splitRoutes(d.routes),
+      p2p: d.p2p !== 0,
+    };
+  });
+
+  // 路由表：谁 → 哪个网段 → 下一跳 → 方式（和节点实际收到的 allowed-ips 一致）
+  const mesh = [];
+  for (const from of devices) {
+    for (const to of devices) {
+      if (from.id === to.id) continue;
+      const l = links.find(x => x.id === to.id);
+      mesh.push({
+        from: from.name,
+        fromIp: from.mesh_ip || "",
+        to: to.name,
+        cidr: `${to.mesh_ip || "?"}/32`,
+        nextHop: l && l.method === "直连" ? `${to.mesh_ip}` : "控制台",
+        method: l ? l.method : "经控制台",
+      });
+      for (const c of splitRoutes(to.routes)) {
+        mesh.push({ from: from.name, fromIp: from.mesh_ip || "", to: to.name, cidr: c, nextHop: "控制台", method: "经控制台" });
+      }
+    }
+  }
+
+  const tunnelsOut = tunnels.map((x) => {
+    const s = sites.find(y => y.hostname === x.hostname);
+    return {
+      hostname: x.hostname,
+      backend: x.backend || "",
+      health: x.health || "unknown",
+      access: s ? (s.expose === "tunnel" ? "Cloudflare 隧道" : `直连:${s.expose_port || 80}`) : "—",
+      target: s ? parseTargets(s.targets).join(", ") : "",
+      mode: s ? (s.mode === "standby" ? "主备" : "负载均衡") : "",
+    };
+  });
+
+  const summary = {
+    total: links.length,
+    direct: links.filter(l => l.method === "直连").length,
+    hub: links.filter(l => l.method === "经控制台").length,
+    relay: links.filter(l => l.method === "中继").length,
+    tailscale: links.filter(l => l.method === "Tailscale").length,
+    rate: links.reduce((a, l) => a + l.rate, 0),
+    tunnels: tunnelsOut.length,
+    sites: sites.length,
+  };
+
+  const events = db.prepare("SELECT * FROM events ORDER BY created_at DESC LIMIT 60").all()
+    .map(e => ({ at: e.created_at, kind: e.type, text: e.message, deviceId: e.device_id }));
+
+  return { updatedAt: t, summary, links, routes: mesh, tunnels: tunnelsOut, events };
+}
+
+
 
 
 
@@ -1842,6 +1972,11 @@ export async function api(req, res, url, body) {
       relaysList: listRelays(),
       tunnelsList: listTunnels(),
     };
+  }
+
+  // 流量日志：链路方式 + 完整路由表 + 隧道 + 近期事件，一页看全
+  if (url.pathname === "/api/traffic" && method === "GET") {
+    return trafficSnapshot();
   }
 
   if (url.pathname === "/api/devices" && method === "GET") {

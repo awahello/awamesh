@@ -132,6 +132,15 @@ try {
   ok("多源站时允许 fallback", /fallback: more/.test(pxsrcFallback));
   ok("清缓存失败返回可读原因", /hint: "Token 需要 Zone → Cache Purge 权限/.test(apisrcPurge));
 
+  // ---- 回归 33：流量日志 + 转发性能 ----
+  ok("有流量日志接口", /url\.pathname === "\/api\/traffic"/.test(apisrcPurge));
+  ok("流量日志复用采样数据", /export function trafficSnapshot/.test(apisrcPurge));
+  ok("导航有流量日志", /\["traffic", "流量日志"\]/.test(fs.readFileSync("public/app.js", "utf8")));
+  const pxPerf = fs.readFileSync("src/proxy.js", "utf8");
+  ok("反代复用连接（keep-alive agent）", /maxFreeSockets/.test(pxPerf));
+  ok("反代缓存 DNS 解析", /function cachedLookup/.test(pxPerf));
+  ok("反代关 Nagle", /setNoDelay\(true\)/.test(pxPerf));
+
   // ---- 回归 29：上游域名（应用按域名选模板）----
   ok("反代支持 upstreamHost", /opts\.upstreamHost/.test(fs.readFileSync("src/proxy.js", "utf8")));
   ok("sites 有 upstream_host 列", /ALTER TABLE sites ADD COLUMN upstream_host/.test(fs.readFileSync("src/db.js", "utf8")));

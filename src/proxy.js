@@ -1,11 +1,41 @@
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
+import dns from "node:dns";
 import { db } from "./db.js";
 
 /* 聚合入口：把多个源站（可跨设备、可经网关）聚合成一个域名，按负载/主备转发 */
 
 const state = { rr: new Map(), health: new Map(), server: null, port: 0 };
+
+/**
+ * 连接复用：反代里最贵的固定开销是「每条请求都重新 TCP + TLS 握手」。
+ * 开 keep-alive 后同一源站复用连接，首字节延迟和 CPU 都明显下降。
+ */
+const agentHttp = new http.Agent({
+  keepAlive: true, keepAliveMsecs: 15_000, maxSockets: 256, maxFreeSockets: 32, timeout: 30_000,
+});
+const agentHttps = new https.Agent({
+  keepAlive: true, keepAliveMsecs: 15_000, maxSockets: 256, maxFreeSockets: 32, timeout: 30_000,
+  rejectUnauthorized: false,          // 内网源站常用自签证书
+});
+
+/**
+ * DNS 缓存：内网域名（如 nas.lan）解析很慢，且每次请求都查一次纯属浪费。
+ * 30 秒 TTL，解析失败不缓存，避免把一次抖动记成永久失败。
+ */
+const dnsCache = new Map();
+const DNS_TTL = 30_000;
+function cachedLookup(hostname, options, callback) {
+  const cb = typeof options === "function" ? options : callback;
+  const hit = dnsCache.get(hostname);
+  const now = Date.now();
+  if (hit && now - hit.at < DNS_TTL) return process.nextTick(() => cb(null, hit.address, hit.family));
+  dns.lookup(hostname, options, (err, address, family) => {
+    if (!err && address) dnsCache.set(hostname, { address, family, at: now });
+    cb(err, address, family);
+  });
+}
 
 export function parseTargets(json) {
   try {
@@ -76,8 +106,9 @@ function proxyOnce(req, res, target, body, opts = {}) {
       method: req.method,
       headers,
       timeout: 20000,
-      // 内网源站常用自签证书，强制校验会直接 ECONNRESET；这里只对源站放开校验
-      ...(isTls ? { rejectUnauthorized: false, servername: u.hostname } : {}),
+      agent: isTls ? agentHttps : agentHttp,
+      lookup: cachedLookup,
+      ...(isTls ? { servername: u.hostname } : {}),
     }, (pres) => {
       // 源站自己返回 5xx（典型：同机另一个端口是 NAS 面板/旧服务，回一段它自己的 502 页）
       // 这种响应不能透传给浏览器，否则用户看到的是「Synology 502」而不是自己的站。
@@ -177,6 +208,8 @@ function proxyOnce(req, res, target, body, opts = {}) {
 
     preq.on("timeout", () => { preq.destroy(); resolve(false); });
     preq.on("error", () => resolve(false));
+    // 小包优先：HTML/接口多为小响应，Nagle 会白白攒 40ms
+    preq.on("socket", (s) => { try { s.setNoDelay(true); } catch { /* ignore */ } });
     if (body && body.length) preq.write(body);
     preq.end();
   });

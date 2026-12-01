@@ -101,6 +101,7 @@ function logo(size = 20) {
 
 const NAV = [
   ["overview", "概览"],
+  ["traffic", "流量日志"],
   ["devices", "设备"],
   ["relays", "中继节点"],
   ["publish", "发布服务"],
@@ -162,6 +163,7 @@ async function renderView(silent = false) {
   if (!silent) main.innerHTML = `<div class="empty">加载中…</div>`;
   try {
     if (S.view === "overview") await viewOverview(main, silent);
+    else if (S.view === "traffic") await viewTraffic(main);
     else if (S.view === "devices") await viewDevices(main);
     else if (S.view === "relays") await viewRelays(main);
     else if (S.view === "tunnels") await viewTunnels(main);
@@ -252,6 +254,127 @@ async function viewOverview(main, silent) {
 }
 
 /* ---------------- 设备 ---------------- */
+/* ---------------- 流量日志 ---------------- */
+
+const fmtRate = (n) => {
+  n = Number(n) || 0;
+  if (n < 1024) return Math.round(n) + " B/s";
+  if (n < 1024 ** 2) return (n / 1024).toFixed(1) + " KB/s";
+  return (n / 1024 / 1024).toFixed(1) + " MB/s";
+};
+const fmtAge = (a) => {
+  if (a === null || a === undefined) return "—";
+  if (a < 90) return Math.round(a) + " 秒前";
+  if (a < 3600) return Math.floor(a / 60) + " 分钟前";
+  if (a < 86400) return Math.floor(a / 3600) + " 小时前";
+  return Math.floor(a / 86400) + " 天前";
+};
+const methodTag = (m) => {
+  const cls = m === "直连" ? "ok" : m === "Tailscale" ? "warn" : m === "中继" ? "info" : "";
+  return `<span class="tag ${cls}">${esc(m)}</span>`;
+};
+
+async function viewTraffic(main) {
+  const d = await api("/api/traffic");
+  const s = d.summary || {};
+  const links = d.links || [];
+  const routes = d.routes || [];
+  const tun = d.tunnels || [];
+  const ev = d.events || [];
+
+  main.innerHTML = `
+    <div class="head">
+      <div><h1>流量日志</h1>
+        <div class="sub">谁 → 谁、走哪条路、多快。每分钟采样一次，保留 3 天 · 更新于 ${fmtTime(d.updatedAt)}</div></div>
+      <div class="head-actions"><button class="btn" data-act="refresh">刷新</button></div>
+    </div>
+
+    <div class="grid c4" style="margin-bottom:14px">
+      <div class="kpi"><div class="l">直连（P2P）</div><div class="v">${s.direct || 0}<small> / ${s.total || 0} 条</small></div></div>
+      <div class="kpi"><div class="l">经控制台 Hub</div><div class="v">${s.hub || 0}<small> 条</small></div></div>
+      <div class="kpi"><div class="l">中继 / 兜底</div><div class="v">${(s.relay || 0) + (s.tailscale || 0)}<small> 条</small></div></div>
+      <div class="kpi"><div class="l">当前总速率</div><div class="v">${fmtRate(s.rate)}</div></div>
+    </div>
+
+    <div class="card" style="margin-bottom:12px">
+      <div class="card-h"><b>连接明细</b><span>RX/TX 是累计值，速率来自相邻两次采样</span></div>
+      <div class="rows traffic">
+        <div class="row head">
+          <span>设备</span><span>角色</span><span>方式</span><span>端点</span>
+          <span>握手</span><span>速率</span><span>累计 RX / TX</span><span>状态</span>
+        </div>
+        ${links.map(l => `
+          <div class="row">
+            <span class="cell"><b>${esc(l.name)}</b> <span class="dim mono">${esc(l.meshIp)}</span></span>
+            <span class="cell dim">${esc(l.role)}</span>
+            <span class="cell">${methodTag(l.method)} <span class="dim" style="font-size:11px">${esc(l.via)}</span></span>
+            <span class="cell mono">${esc(l.endpoint || "—")}</span>
+            <span class="cell dim">${fmtAge(l.age)}</span>
+            <span class="cell">${fmtRate(l.rate)}</span>
+            <span class="cell dim mono">${fmtBytes(l.rx)} / ${fmtBytes(l.tx)}</span>
+            <span class="cell"><span class="dot ${l.health === "在线" ? "ok" : l.health === "离线" ? "bad" : ""}"></span> ${esc(l.health)}</span>
+          </div>`).join("") || `<div class="empty">还没有设备</div>`}
+      </div>
+    </div>
+
+    <div class="grid c2" style="margin-bottom:12px">
+      <div class="card">
+        <div class="card-h"><b>路由表</b><span>节点实际收到的 allowed-ips 与下一跳</span></div>
+        <div class="rows traffic-routes">
+          <div class="row head"><span>从</span><span>目标网段</span><span>下一跳</span><span>方式</span></div>
+          ${routes.map(r => `
+            <div class="row">
+              <span class="cell">${esc(r.from)}</span>
+              <span class="cell mono">${esc(r.cidr)}</span>
+              <span class="cell mono">${esc(r.nextHop)}</span>
+              <span class="cell">${methodTag(r.method)}</span>
+            </div>`).join("") || `<div class="empty">没有跨节点路由</div>`}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><b>对外入口</b><span>隧道 / 直连，以及它指向的源站</span></div>
+        <div class="rows traffic-tun">
+          <div class="row head"><span>域名</span><span>入口</span><span>源站</span></div>
+          ${tun.map(x => `
+            <div class="row">
+              <span class="cell"><b>${esc(x.hostname)}</b><div class="dim mono" style="font-size:11px">${esc(x.backend)}</div></span>
+              <span class="cell">${esc(x.access)}${x.mode ? ` <span class="dim" style="font-size:11px">${esc(x.mode)}</span>` : ""}</span>
+              <span class="cell mono dim">${esc(x.target || "—")}</span>
+            </div>`).join("") || `<div class="empty">还没有发布入口</div>`}
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:12px">
+      <div class="card-h"><b>这些角色怎么互通</b><span>一句话版</span></div>
+      <div class="rows explain">
+        ${[
+          ["节点", "只连控制台一个对端，allowed-ips 覆盖整个 mesh；不自作聪明切直连，避免 NAT 下抖动。"],
+          ["控制台 Hub", "WG 服务端 + 转发中心：ip_forward=1、rp_filter=0、FORWARD ACCEPT、10.88/24 ↔ 10.88/24 MASQUERADE，所以节点之间能互 ping。"],
+          ["中继 / Hub Server", "有公网地址的节点；borrow_ready 才下发入口，节点可经它接入。控制台同时是默认 Hub Server。"],
+          ["网关", "把自家 LAN（如 192.168.1.0/24）发布进 mesh；其它节点按 allowed-ips 走到网关，再由它 NAT 出去。"],
+          ["直连（P2P）", "两端都有可用公网 endpoint 且握手正常时才走；一旦 3 分钟握不上手会自动回落控制台，30 分钟后再试。"],
+          ["智能选路", "不是自动乱切：按「直连 → 中继 → 控制台」的固定优先级，配合握手年龄与回落/重试节流，保证确定性。"],
+        ].map(([k, v]) => `<div class="row"><span class="cell"><b>${k}</b></span><span class="cell muted" style="white-space:normal">${v}</span></div>`).join("")}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><b>最近事件</b><span>和链路相关的变化</span></div>
+      <div class="rows">
+        ${ev.map(e => `<div class="row" style="grid-template-columns:120px 90px 1fr">
+          <span class="cell dim">${fmtTime(e.at)}</span>
+          <span class="cell dim">${esc(e.kind || "")}</span>
+          <span class="cell muted" style="white-space:normal">${esc(e.text || e.message || "")}</span>
+        </div>`).join("") || `<div class="empty">暂无事件</div>`}
+      </div>
+    </div>`;
+
+  main.querySelector('[data-act="refresh"]').onclick = () => renderView();
+  S.timer = setInterval(() => { if (S.view === "traffic") renderView(true); }, 8000);
+}
+
 async function viewDevices(main) {
   const qs = new URLSearchParams({ filter: S.filter, q: S.q });
   const d = await api("/api/devices?" + qs);

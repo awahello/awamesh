@@ -3,6 +3,7 @@
 ## 动手前必须做
 
 1. **先读 [`docs/INCIDENTS.md`](docs/INCIDENTS.md)** —— 里面是踩过的每一个坑，逐条对应回归断言。
+   角色与互通方式看 [`docs/TOPOLOGY.md`](docs/TOPOLOGY.md)（面板「流量日志」页同口径）。
 2. 改完跑 `./test-all.sh`（当前 29 条），全绿才提交。
 
 ## 不可违反的硬约束

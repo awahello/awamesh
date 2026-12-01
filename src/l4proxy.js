@@ -88,6 +88,8 @@ async function route(client, head) {
     const ok = await new Promise((resolve) => {
       const up = net.connect({ host: u.hostname, port: Number(u.port) || 80 }, () => {
         state.health.set(`${site.id}|${t}`, true);
+        // 透传场景同样要关 Nagle：否则小请求会被攒包，交互明显变慢
+        try { up.setNoDelay(true); client.setNoDelay(true); } catch { /* ignore */ }
         up.write(out);
         client.pipe(up);
         up.pipe(client);
