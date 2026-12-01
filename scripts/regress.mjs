@@ -294,6 +294,8 @@ try {
     ok("版本不一致时按主控 tag 拉镜像", sh.includes('IMG:v$PVER') && sh.includes("image: $IMG:$TAG"));
     ok("未同步过就拒绝接管", sh.includes('last-sync') && sh.includes("拒绝接管"));
     ok("健康探测有直连兜底", sh.includes('http://$A_IP:18443/api/health'));
+    ok("只有永不回切才降级老主控", sh.includes('NF0') && sh.includes('/api/standby/demote?token='));
+    ok("回切前恢复老主控", sh.includes('/api/standby/undemote?token='));
     ok("回切前会查询永不回切开关", /api\/standby\/agent\?token=\$TOKEN/.test(sh));
   } else {
     ok("备机脚本可下载", false);

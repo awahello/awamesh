@@ -2460,6 +2460,7 @@ export async function standbyScript(req) {
   L.push('    if [ "$H" -ge 3 ] && [ "$NF" = "0" ] && [ "$AUTO_FAILBACK" = "1" ]; then');
   L.push('      log "主控恢复：回推数据并切回"');
   L.push('      curl -fsS --max-time 15 "http://127.0.0.1:18443/api/standby/bundle?token=$TOKEN" -o /tmp/awa.back.json 2>/dev/null && curl -fsS --max-time 20 -X POST "$PANEL/api/standby/apply?token=$TOKEN" -H "Content-Type: application/json" --data-binary @/tmp/awa.back.json >/dev/null 2>&1 || true');
+  L.push('      [ -n "$A_IP" ] && curl -sS --max-time 5 -X POST "http://$A_IP:18443/api/standby/undemote?token=$TOKEN" -H "Content-Type: application/json" --data "{}" >/dev/null 2>&1 || true');
   L.push('      [ -n "$A_IP" ] && flip "$A_IP" || true');
   L.push('      rm -f "$DIR/data/standby-active" 2>/dev/null || true');
   L.push('      curl -sS --max-time 5 -X POST "http://127.0.0.1:18443/api/panel/tunnel/agent?token=$TOKEN" -H "Content-Type: application/json" --data "{\\"action\\":\\"stop\\"}" >/dev/null 2>&1 || true');
@@ -2503,8 +2504,11 @@ export async function standbyScript(req) {
   L.push('        log "接管失败：DNS 记录更新不成功（检查 Token 权限/zone），本轮不接管"');
   L.push('        exit 0');
   L.push("      fi");
-  L.push('      # 通知老主控降级（它若已恢复会收到；不在线则忽略）');
-  L.push('      [ -n "$A_IP" ] && curl -sS --max-time 5 -X POST "http://$A_IP:18443/api/standby/demote?token=$TOKEN" -H "Content-Type: application/json" --data "{}" >/dev/null 2>&1 || true');
+  L.push('      # 只有「永不回切」才让老主控永久降级；临时接管不倒权，否则回切后老主控起不来');
+  L.push('      NF0=0; curl -fsS --max-time 4 "http://127.0.0.1:18443/api/standby/agent?token=$TOKEN" 2>/dev/null | grep -q "\\"neverFailback\\":true" && NF0=1');
+  L.push('      if [ "$NF0" = "1" ] && [ -n "$A_IP" ]; then');
+  L.push('        curl -sS --max-time 5 -X POST "http://$A_IP:18443/api/standby/demote?token=$TOKEN" -H "Content-Type: application/json" --data "{}" >/dev/null 2>&1 || true');
+  L.push("      fi");
   L.push('      touch "$DIR/data/standby-active" 2>/dev/null || true');
   L.push('      curl -sS --max-time 5 -X POST "http://127.0.0.1:18443/api/panel/tunnel/agent?token=$TOKEN" -H "Content-Type: application/json" --data "{\\"action\\":\\"start\\"}" >/dev/null 2>&1 || true');
   L.push("    fi");
@@ -2598,6 +2602,17 @@ export async function standbyApi(p, req, url, body) {
       return { ok: true, action };
     }
     throw Object.assign(new Error("action 只能是 start / stop"), { status: 400 });
+  }
+  if (p === "/api/standby/undemote" && req.method === "POST") {
+    setting("demoted", "0");
+    try {
+      if (setting("panel_tunnel_id")) {
+        const token = await tunnelToken(cfAccount(), setting("panel_tunnel_id"));
+        if (token) startConnector(token).catch(() => {});
+      }
+    } catch { /* ignore */ }
+    addEvent("settings", "备机交还控制权：本机恢复为主控");
+    return { ok: true, demoted: false };
   }
   if (p === "/api/standby/demote" && req.method === "POST") {
     setting("demoted", "1");
@@ -2802,8 +2817,8 @@ export async function ddnsRun(namesOverride = "") {
   if (!ip) return { ok: false, reason: "取不到公网 IPv4" };
 
   // 备机（常驻热备）不参与 DDNS：否则它会把记录改成自己的 IP，主备互相打架
-  if (isStandbyInstance()) {
-    return { ok: true, skipped: true, reason: "备机模式：由主控或接管脚本负责 DNS", ip };
+  if (isStandbyInstance() && !fs.existsSync(`${cfg.dataDir}/standby-active`)) {
+    return { ok: true, skipped: true, reason: "备机待命：由主控负责 DNS", ip };
   }
 
   const out = [];
@@ -2861,6 +2876,13 @@ export function setDdns(cfgIn = {}) {
 
 /** 有效 Endpoint：设置里的 > AWA_PUBLIC_HOST > 请求 Host 推导 */
 export function effectiveEndpoint(host) {
+  // 和 hubEp 保持一致：设置里写了域名就用域名。
+  // 否则部署出来的 conf、state 下发全是 IP，主备切换时设备不会跟随。
+  const configured = String(setting("wg_endpoint") || "").trim();
+  if (configured) {
+    const port = process.env.AWA_WG_PORT || setting("wg_port") || 51820;
+    return configured.includes(":") ? configured : `${configured}:${port}`;
+  }
   const bk = backend();
   const pf = (typeof bk.profile === "function") ? (bk.profile() || {}) : {};
   if (pf.endpoint) return String(pf.endpoint).trim();
