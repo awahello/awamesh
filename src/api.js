@@ -2444,9 +2444,14 @@ export async function standbyScript(req) {
   L.push('    PVER=$(curl -fsS --max-time 5 "$PANEL/api/health" 2>/dev/null | sed -n \'s/.*"version":"\\([^"]*\\)".*/\\1/p\' | head -1)');
   L.push('    LVER=$(curl -fsS --max-time 3 http://127.0.0.1:18443/api/health 2>/dev/null | sed -n \'s/.*"version":"\\([^"]*\\)".*/\\1/p\' | head -1)');
   L.push('    if [ -n "$PVER" ] && [ -n "$LVER" ] && [ "$PVER" != "$LVER" ]; then');
-  L.push('      log "版本不一致（主控 $PVER / 本机 $LVER），拉取新镜像"');
-  L.push('      docker compose pull -q >/dev/null 2>&1 || true');
+  L.push('      log "版本不一致（主控 $PVER / 本机 $LVER），准备对齐"');
+  L.push('      IMG=ghcr.io/awahello/awamesh');
+  L.push('      TAG="latest"');
+  L.push('      if docker pull -q "$IMG:v$PVER" >/dev/null 2>&1; then TAG="v$PVER"; fi');
+  L.push('      if [ "$TAG" = "latest" ]; then docker compose pull -q >/dev/null 2>&1 || true; fi');
+  L.push('      sed -i "s|image: ghcr.io/awahello/awamesh:.*|image: $IMG:$TAG|" docker-compose.yml');
   L.push('      docker compose up -d >/dev/null 2>&1 || true');
+  L.push('      log "已按主控版本 $PVER 切换镜像 tag=$TAG"');
   L.push("    fi");
   L.push("    # 备机状态：拉主控数据覆盖本机（本机不产生新数据）");
   L.push('    if curl -fsS --max-time 15 "$PANEL/api/standby/bundle?token=$TOKEN" -o /tmp/awa.bundle.json 2>/dev/null; then');
