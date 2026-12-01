@@ -72,7 +72,16 @@ export function pickTarget(site) {
   const list = site.targets || [];
   if (!list.length) return null;
   if (site.mode === "standby") {
-    const hit = list.find(t => state.health.get(`${site.id}|${t}`) !== false);
+    // 失败标记只保留 20 秒：超过就重新试主源站。
+    // 否则一次抖动会把流量永久压在备站上（之前“明明主是好的却一直走备”就是这个）。
+    const now = Date.now();
+    const usable = (t) => {
+      const key = `${site.id}|${t}`;
+      if (state.health.get(key) !== false) return true;
+      const meta = state.healthMeta.get(key);
+      return !meta || now - meta.at > 20_000;
+    };
+    const hit = list.find(usable);
     return hit || list[0];
   }
   const i = (state.rr.get(site.id) || 0) % list.length;
