@@ -136,7 +136,7 @@ export function healthChecks(devices, req) {
   const sbLast = Number(setting("standby_last") || 0);
   const sbFresh = sbLast && (now() - sbLast < 300);
   const sbVer = setting("standby_ver") || "";
-  add("standby", "备机",
+  if (sbIp) add("standby", "备机",
     sbIp ? (sbFresh ? (sbVer && sbVer !== cfg.version ? "warn" : "ok") : "warn") : "off",
     sbIp
       ? `${sbIp}，心跳 ${Math.max(0, Math.round((now() - sbLast) / 60))} 分钟前${sbFresh ? "" : "（超时：备机可能已停止）"}${sbVer ? ` · v${sbVer}${sbVer !== cfg.version ? "（与本机不一致，待自动同步）" : ""}` : ""}`
@@ -2100,7 +2100,7 @@ export async function panelDiagnose(req) {
     out.hints.push("本地 cloudflared 未运行：点「启动连接器」；若仍失败，看下面的日志（常见是容器下载 cloudflared 被墙）");
   }
   if (out.tunnel && out.tunnel.connections > 1) {
-    out.hints.push(`这条隧道有 ${out.tunnel.connections} 个连接器，可能回源到别的机器（例如备机）`);
+    out.hints.push(`这条隧道有 ${out.tunnel.connections} 个连接器，请求会轮到其它机器（那台没有 18443 就会 502）`);
   }
   if (!out.tunnel && out.local?.running) {
     out.hints.push("本地连接器在跑，但没有保存隧道 id：点「把面板也走隧道」重新绑定");

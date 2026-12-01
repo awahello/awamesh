@@ -383,7 +383,7 @@ async function viewTraffic(main) {
     </div>
 
     <div class="card" style="margin-bottom:12px">
-      <div class="card-h"><b>接入链路</b><span>${d.fallback ? `备用入口：${esc(d.fallback.name)}（控制台失联 300 秒后自动切过去）` : "没有备用入口：控制台挂掉后这些节点之间会断"}</span></div>
+      <div class="card-h"><b>接入链路</b><span>${d.fallback ? `备用入口：${esc(d.fallback.name)}（控制台失联 300 秒后自动切过去）` : "未配置备用入口（可选）：控制台不可用时节点之间无法互通"}</span></div>
       <div class="rows traffic-routes">
         <div class="row head"><span>设备</span><span>端点</span><span>实际路径</span><span>方式</span></div>
         ${uplinks.map(u => `
@@ -2691,7 +2691,7 @@ async function viewSettings(main) {
   };
   const ud = main.querySelector("#undemote");
   if (ud) ud.onclick = async () => {
-    if (!confirm("确认备机已经停止服务？否则两台会同时对外，数据可能不一致。")) return;
+    if (!confirm("确认另一台已停止服务？否则两台会同时对外，数据可能不一致。")) return;
     try { await api("/api/standby/undemote", { method: "POST", body: "{}" }); location.reload(); }
     catch (e) { toast(e.message, true); }
   };
@@ -2754,7 +2754,7 @@ async function viewSettings(main) {
 
   const pt = main.querySelector("#panelTunnel");
   if (pt) pt.onclick = async () => {
-    if (!confirm("把面板域名改成 Cloudflare 隧道？\n\n会替换该域名的 DNS 记录（原来是 A 记录指向 NPM）。\n之后接管备机时域名不用切，隧道会自动接上。")) return;
+    if (!confirm("把面板域名改成 Cloudflare 隧道？\n\n会替换该域名的 DNS 记录（原来是 A 记录指向 NPM）。\n之后换机器时域名不用切，隧道会自动接上。")) return;
     pt.disabled = true;
     try {
       const sel = main.querySelector("#panelTunnelSel");
