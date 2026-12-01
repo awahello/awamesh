@@ -258,6 +258,7 @@ try {
     ok("备机脚本含接管与回切", /dns_set/.test(sh) && /A_IP/.test(sh) && /standby\/apply/.test(sh));
     ok("脚本用引号 heredoc（运行期变量不被提前展开）", sh.includes("<<'AGENT'") && sh.includes(". /opt/awamesh-standby/agent.env"));
     ok("切 DNS 时强制灰云", /proxied/.test(sh) && /proxied[^\n]*false/.test(sh));
+    ok("备机标记为 standby（不参与 DDNS）", /AWA_STANDBY=1/.test(sh));
   } else {
     ok("备机脚本可下载", false);
   }
@@ -269,6 +270,9 @@ try {
   ok("DDNS 配置可保存", dd.status === 200 && dd.body.enabled === true && dd.body.names === "mesh.example.com", dd.text.slice(0, 120));
   const dd2 = await req("/api/ddns/config", { method: "POST", body: JSON.stringify({ enabled: false }) });
   ok("DDNS 可关闭", dd2.body.enabled === false);
+
+  const as = await req("/api/auto/setup", { method: "POST", body: "{}" });
+  ok("一键配置在条件不足时给出可读错误", as.status === 400 && /Cloudflare|域名/.test(as.body.error || ""), as.text.slice(0, 120));
 
   const pd = await req("/api/standby/prepare-dns", { method: "POST", body: "{}" });
   ok("修复 DNS 条件不足时给出可读错误", pd.status === 400 && /Endpoint|Cloudflare/.test(pd.body.error || ""), pd.text.slice(0, 120));

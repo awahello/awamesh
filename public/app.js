@@ -2193,7 +2193,8 @@ async function viewSettings(main) {
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">Cloudflare</span><span class="mono">${ha.cfReady ? "已配置" : "未配置（备机无法切 DNS）"}</span></div>
            </div>` : ""}
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn primary" id="haCmd">生成备机安装命令</button>
+            <button class="btn primary" id="autoSetup">一键自动配置</button>
+            <button class="btn" id="haCmd">生成备机安装命令</button>
             ${ha && ha.enabled ? `<button class="btn danger" id="haRotate">重置备机凭据</button>` : ""}
           </div>
         </div>
@@ -2689,6 +2690,18 @@ async function viewSettings(main) {
     if (!confirm("清除本地保存的 Token？")) return;
     await api("/api/cf/profile", { method: "POST", body: JSON.stringify({ token: "" }) });
     toast("已清除"); renderView();
+  };
+
+  // 一键：Endpoint 域名 + 灰云记录 + 对外地址 + DDNS 预填
+  const autoBtn = main.querySelector("#autoSetup");
+  if (autoBtn) autoBtn.onclick = async () => {
+    autoBtn.disabled = true;
+    try {
+      const r = await api("/api/auto/setup", { method: "POST", body: "{}" });
+      toast(`已配置：${(r.steps || []).join("；") || "全部就绪"}`);
+      renderView();
+    } catch (e) { toast(e.message, true); }
+    finally { autoBtn.disabled = false; }
   };
 
   // 主备：生成备机安装命令

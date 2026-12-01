@@ -1888,6 +1888,7 @@ export async function standbyScript(req) {
   L.push("      - AWA_DATA_DIR=/data");
   L.push("      - AWA_BACKEND=wg");
   L.push("      - AWA_STANDBY_TOKEN=$TOKEN");
+  L.push("      - AWA_STANDBY=1");
   L.push("    volumes:");
   L.push('      - "./data:/data"');
   L.push('    restart: "no"        # 由守护脚本控制启停，避免双活');
@@ -2061,6 +2062,78 @@ export function standbyStatus(req) {
   };
 }
 
+/** 建/修一条「灰云 A 记录」：返回动作，供主备与一键配置共用 */
+async function ensureGreyA(name, ip) {
+  const zone = await zoneFor(name);
+  if (!zone) throw new Error(`${name} 不在已托管的 Cloudflare zone 里`);
+  const list = (await cf(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(name)}`)) || [];
+  const rec = list.find(r => r.type === "A");
+  if (!rec) {
+    await cf(`/zones/${zone.id}/dns_records`, {
+      method: "POST",
+      body: JSON.stringify({ type: "A", name, content: ip, ttl: 60, proxied: false }),
+    });
+    return { action: "created", zone: zone.name, ip };
+  }
+  const patch = {};
+  if (String(rec.content) !== ip) patch.content = ip;
+  if (rec.proxied) patch.proxied = false;
+  if (Number(rec.ttl) !== 60) patch.ttl = 60;
+  if (!Object.keys(patch).length) return { action: "unchanged", zone: zone.name, ip, changed: [] };
+  await cf(`/zones/${zone.id}/dns_records/${rec.id}`, { method: "PATCH", body: JSON.stringify(patch) });
+  return { action: "updated", zone: zone.name, ip, changed: Object.keys(patch) };
+}
+
+/**
+ * 一键把「主备 / DDNS / Endpoint」需要的前提全配好：
+ *   1) Endpoint 是 IP 或空 → 自动选 mesh.<你的主域名>:51820
+ *   2) 该域名的 A 记录：没有就建，橙云就关，TTL 改 60
+ *   3) 对外地址没填 → 用当前访问域名补上
+ *   4) DDNS 域名没填 → 预填面板域名 + Endpoint 域名
+ */
+export async function autoSetup(req) {
+  if (!cfReady()) throw new Error("先在 设置 → Cloudflare 填 Token 与 Account ID");
+  const host = String(req?.headers?.host || "").split(":")[0];
+  if (!host || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+    throw new Error("请用域名访问面板后再点一键配置（IP 访问无法推导域名）");
+  }
+  const zone = await zoneFor(host);
+  if (!zone) throw new Error(`找不到 ${host} 所在的 Cloudflare zone`);
+
+  const steps = [];
+  let epHost = String(setting("wg_endpoint") || "").replace(/^\[/, "").split(":")[0];
+  if (!epHost || /^\d{1,3}(\.\d{1,3}){3}$/.test(epHost)) {
+    epHost = `mesh.${zone.name}`;
+    setting("wg_endpoint", `${epHost}:51820`);
+    steps.push(`Endpoint → ${epHost}:51820`);
+  } else {
+    setting("wg_endpoint", `${epHost}:51820`);
+  }
+
+  const ip = await publicIp();
+  if (!ip) throw new Error("取不到本机公网 IPv4（检查出网）");
+  const r1 = await ensureGreyA(epHost, ip);
+  steps.push(`${epHost} A 记录 ${r1.action === "unchanged" ? "已就绪" : r1.action}（灰云 / ${ip} / TTL 60）`);
+
+  if (!setting("public_url")) {
+    setting("public_url", `https://${host}`);
+    steps.push(`对外地址 → https://${host}`);
+  }
+  if (!setting("ddns_names")) {
+    setting("ddns_names", [host, epHost].join(","));
+    steps.push(`DDNS 域名 → ${host},${epHost}`);
+  }
+  addEvent("settings", `一键自动配置：Endpoint ${epHost}，DNS ${r1.action}`);
+  return {
+    ok: true,
+    endpoint: setting("wg_endpoint"),
+    names: [host, epHost],
+    ip,
+    steps,
+    ready: true,
+  };
+}
+
 /**
  * 一键把主备前提补齐：Endpoint 域名的 A 记录存在、灰云（proxied=false）、指向本机当前公网 IP、TTL 60。
  * 能自动的都自动；Endpoint 还是裸 IP 时只能报错让用户先改成域名（IP 无法跟随切换）。
@@ -2072,29 +2145,11 @@ export async function prepareStandbyDns() {
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
     throw new Error(`Endpoint 现在是 IP（${host}）。主备切换只能靠域名：先把 Endpoint 改成域名（如 mesh.example.com:51820），再点这个按钮`);
   }
-  const zone = await zoneFor(host);
-  if (!zone) throw new Error(`${host} 不在已托管的 Cloudflare zone 里`);
   const ip = await publicIp();
   if (!ip) throw new Error("取不到本机公网 IPv4（检查出网）");
-
-  const list = (await cf(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(host)}`)) || [];
-  const rec = list.find(r => r.type === "A");
-  if (!rec) {
-    await cf(`/zones/${zone.id}/dns_records`, {
-      method: "POST",
-      body: JSON.stringify({ type: "A", name: host, content: ip, ttl: 60, proxied: false }),
-    });
-    addEvent("settings", `已为 ${host} 创建 A 记录（灰云）→ ${ip}`);
-    return { ok: true, host, ip, action: "created" };
-  }
-  const patch = {};
-  if (String(rec.content) !== ip) patch.content = ip;
-  if (rec.proxied) patch.proxied = false;
-  if (Number(rec.ttl) !== 60) patch.ttl = 60;
-  if (!Object.keys(patch).length) return { ok: true, host, ip, action: "unchanged" };
-  await cf(`/zones/${zone.id}/dns_records/${rec.id}`, { method: "PATCH", body: JSON.stringify(patch) });
-  addEvent("settings", `已修正 ${host}：${Object.keys(patch).join("+")}（灰云 / ${ip} / TTL 60）`);
-  return { ok: true, host, ip, action: "updated", changed: Object.keys(patch) };
+  const r = await ensureGreyA(host, ip);
+  if (r.action !== "unchanged") addEvent("settings", `${host}：A 记录 ${r.action}（灰云 / ${ip} / TTL 60）`);
+  return { ok: true, host, ip, action: r.action, changed: r.changed || [] };
 }
 
 /** 生成「复制到备机执行」的那条命令 */
@@ -2121,6 +2176,11 @@ export async function ddnsRun(namesOverride = "") {
     } catch { /* 换下一个 */ }
   }
   if (!ip) return { ok: false, reason: "取不到公网 IPv4" };
+
+  // 备机（常驻热备）不参与 DDNS：否则它会把记录改成自己的 IP，主备互相打架
+  if (process.env.AWA_STANDBY === "1") {
+    return { ok: true, skipped: true, reason: "备机模式：由主控或接管脚本负责 DNS", ip };
+  }
 
   const out = [];
   for (const name of names) {
@@ -2483,6 +2543,9 @@ export async function api(req, res, url, body) {
   }
   if (url.pathname === "/api/standby/prepare-dns" && method === "POST") {
     return await prepareStandbyDns();
+  }
+  if (url.pathname === "/api/auto/setup" && method === "POST") {
+    return await autoSetup(req);
   }
   if (url.pathname === "/api/standby/rotate" && method === "POST") {
     standbyToken(true);
