@@ -1633,7 +1633,8 @@ async function viewPublishPage(main) {
     b.onclick = async () => {
       try {
         const r = await api(`/api/sites/${encodeURIComponent(b.dataset.trace)}/trace`);
-        const line = `源站：${r.pick}\n状态：${r.status || r.error}\n索引：${r.pickIndex}\n首段：${(r.snippet || "").slice(0, 80)}`;
+        const v = r.viaProxy || {};
+        const line = `源站：${r.pick}\n直连后端：${r.status || r.error}（${(r.snippet || "").length} 字节片段）\n经面板转发：${v.status || v.error}（${v.bytes || 0} 字节）\n索引：${r.pickIndex}\n首段：${(r.snippet || "").slice(0, 60)}`;
         alert(line);
       } catch (e) { toast(e.message, true); }
     };
@@ -2206,7 +2207,8 @@ ${need.map(p => `      - "${p}:${d.port || 18080}"`).join("\n")}</div>
     b.onclick = async () => {
       try {
         const r = await api(`/api/sites/${encodeURIComponent(b.dataset.trace)}/trace`);
-        const line = `源站：${r.pick}\n状态：${r.status || r.error}\n索引：${r.pickIndex}\n首段：${(r.snippet || "").slice(0, 80)}`;
+        const v = r.viaProxy || {};
+        const line = `源站：${r.pick}\n直连后端：${r.status || r.error}（${(r.snippet || "").length} 字节片段）\n经面板转发：${v.status || v.error}（${v.bytes || 0} 字节）\n索引：${r.pickIndex}\n首段：${(r.snippet || "").slice(0, 60)}`;
         alert(line);
       } catch (e) { toast(e.message, true); }
     };

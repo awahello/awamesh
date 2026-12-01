@@ -3204,7 +3204,23 @@ export async function siteTrace(siteId) {
     r.on("error", (e) => resolve({ error: e.code || e.message }));
     r.end();
   });
-  return { ok: true, site: site.hostname, mode: site.mode, pick: target, pickIndex: site.pickIndex, health: site.health, ...out };
+  // 再走一遍自己的聚合入口，看转发链路上有没有被改写坏
+  const { proxyStatus } = await import("./proxy.js");
+  const port = (proxyStatus() || {}).port || 18080;
+  const via = await new Promise((resolve) => {
+    const r = http.request({
+      hostname: "127.0.0.1", port, path: "/", method: "GET", timeout: 5000,
+      headers: { host: site.hostname, "user-agent": "awamesh-trace", accept: "*/*" },
+    }, (resp) => {
+      let n = 0, head = "";
+      resp.on("data", (d) => { n += d.length; if (head.length < 200) head += d.toString("utf8"); });
+      resp.on("end", () => resolve({ status: resp.statusCode, bytes: n, head: head.replace(/\s+/g, " ").slice(0, 120) }));
+    });
+    r.on("timeout", () => { r.destroy(); resolve({ error: "timeout" }); });
+    r.on("error", (e) => resolve({ error: e.code || e.message }));
+    r.end();
+  });
+  return { ok: true, site: site.hostname, mode: site.mode, pick: target, pickIndex: site.pickIndex, health: site.health, ...out, viaProxy: via };
 }
 
 export async function api(req, res, url, body) {
