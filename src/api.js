@@ -2006,6 +2006,29 @@ export async function standbyScript(req) {
   const token = standbyToken();
   const names = standbyNames(host);
   const wgName = String(setting("wg_endpoint") || "").split(":")[0];
+
+  // 只自动切「切过去就能用」的域名：
+  //   - WG 域名（mesh.*）：灰云直连，必须切
+  //   - 面板域名：如果是橙云（CF → NPM → 18443），备机没有 443 证书，切过去会打不开 → 跳过并提示
+  const flipNames = [];
+  const skipped = [];
+  // 没配 CF 就查不到代理状态：保险起见只切 WG 域名，面板域名一律跳过
+  if (!cfReady()) {
+    for (const n of names) (n === wgName ? flipNames : skipped).push(n);
+  }
+  for (const n of (cfReady() ? names : [])) {
+    if (n === wgName) { flipNames.push(n); continue; }
+    let rec = null;
+    try {
+      const z = await zoneFor(n);
+      if (z) {
+        const list = await cf(`/zones/${z.id}/dns_records?name=${encodeURIComponent(n)}`).catch(() => []);
+        rec = (list || []).find(r => r.type === "A");
+      }
+    } catch { /* 查不到就按灰云处理 */ }
+    if (rec && rec.proxied) skipped.push(n);
+    else flipNames.push(n);
+  }
   const aip = (await publicIp().catch(() => ""))
     || (names.length ? await currentDnsIp(names[0]).catch(() => "") : "");
   const zoneName = names.length ? (await zoneFor(names[0]).catch(() => null))?.name || "" : "";
@@ -2019,7 +2042,7 @@ export async function standbyScript(req) {
   L.push(`PANEL=${shq(panel)}`);
   L.push(`TOKEN=${shq(token)}`);
   L.push(`SECRET=${shq(secret)}`);
-  L.push(`NAMES=${shq(names.join(","))}`);
+  L.push(`NAMES=${shq(flipNames.join(","))}`);
   L.push(`A_IP=${shq(aip)}`);
   L.push(`ZONE=${shq(zoneName)}`);
   L.push(`CFTOKEN=${shq(cfOk ? cfToken() : "")}`);
@@ -2082,7 +2105,7 @@ export async function standbyScript(req) {
   L.push('cat > /opt/awamesh-standby/agent.env <<ENV');
   L.push(`PANEL=${shq(panel)}`);
   L.push(`TOKEN=${shq(token)}`);
-  L.push(`NAMES=${shq(names.join(","))}`);
+  L.push(`NAMES=${shq(flipNames.join(","))}`);
   L.push(`A_IP=${shq(aip)}`);
   L.push(`ZONE=${shq(zoneName)}`);
   L.push(`CFTOKEN=${shq(cfOk ? cfToken() : "")}`);
@@ -2193,7 +2216,10 @@ export async function standbyScript(req) {
   L.push("docker compose down --remove-orphans >/dev/null 2>&1 || true");
   L.push("docker compose up -d");
   L.push("/usr/local/bin/awa-standby.sh || true");
-  L.push('echo "备机已就绪：$DIR（每分钟同步一次，主控故障自动接管）"');
+  L.push(`echo "备机已就绪：$DIR（每分钟同步一次，主控故障自动接管）"`);
+  for (const n of skipped) {
+    L.push(`echo "注意：${n} 是橙云，未加入自动切换（备机没有 443 证书）。接管后请用 备机IP:18443 或隧道访问面板"`);
+  }
   return L.join("\n") + "\n";
 }
 
