@@ -343,7 +343,7 @@ async function viewTraffic(main) {
   main.innerHTML = `
     <div class="head">
       <div><h1>流量日志</h1>
-        <div class="sub">谁 → 谁、走哪条路、多快。${fresh} · ${staleWarn}</div></div>
+        <div class="sub">谁 → 谁、走哪条路、多快。${fresh} · ${staleWarn} · 经控制台的链路 RTT ≈ 两端到控制台之和</div></div>
       <div class="head-actions"><button class="btn" data-act="refresh">刷新</button></div>
     </div>
 
@@ -399,7 +399,7 @@ async function viewTraffic(main) {
             <span class="cell">${esc(u.from)} <span class="dim mono">${esc(u.fromIp)}</span></span>
             <span class="cell mono">${esc(u.endpoint || "—")}</span>
             <span class="cell chain">${hopChain(u.hops)}</span>
-            <span class="cell">${methodTag(u.method)}</span>
+            <span class="cell">${methodTag(u.method)} ${u.rttMs ? `<span class="dim mono" style="font-size:11px">${u.rttMs}ms</span>` : ""}</span>
           </div>`).join("") || `<div class="empty">还没有接入链路</div>`}
       </div>
     </div>
@@ -422,7 +422,7 @@ async function viewTraffic(main) {
               <div class="k">回程（${esc(r.to)} → ${esc(r.from)}）</div>
               <div class="chain">${hopChain(r.returnHops || [])}</div>
               <div class="k">为什么走这条</div>
-              <div class="muted" style="font-size:12px">${esc(r.reason || "")}</div>
+              <div class="muted" style="font-size:12px">${esc(r.reason || "")}${r.estMs ? ` · 预计 RTT ${r.estMs}ms` : ""}</div>
             </div>
           </details>`).join("") || `<div class="empty">没有跨节点路由</div>`}
       </div>
@@ -488,6 +488,8 @@ async function viewTraffic(main) {
         <div class="row" style="grid-template-columns:70px 1fr"><span class="dim">回程</span><span class="cell chain">${hopChain(r.returnHops || [])}</span></div>
         <div class="row" style="grid-template-columns:70px 1fr"><span class="dim">方式</span><span class="cell">${methodTag(r.method)}</span></div>
         <div class="row" style="grid-template-columns:70px 1fr"><span class="dim">原因</span><span class="cell muted" style="white-space:normal">${esc(r.reason || "")}</span></div>
+        <div class="row" style="grid-template-columns:70px 1fr"><span class="dim">预计 RTT</span><span class="cell">${r.estMs ? `<b>${r.estMs}ms</b> <span class="dim">（A→控制台 + 控制台→B）</span>` : `<span class="dim">直连，取决于两端网络</span>`}</span></div>
+        ${r.estMs && r.estMs > 200 ? `<div class="row" style="grid-template-columns:70px 1fr"><span class="dim">建议</span><span class="cell muted" style="white-space:normal">延迟主要是绕控制台造成的：让两端可直连（公网可达时开 P2P），或把控制台放到离你更近的机房。</span></div>` : ""}
       </div>`;
   };
 

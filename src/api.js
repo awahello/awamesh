@@ -771,13 +771,17 @@ export async function trafficSnapshot(hostHeader = "") {
       else { method = "经控制台"; via = "控制台 Hub"; up = "hub"; }
     }
 
+    let rttMap = {};
+    try { rttMap = JSON.parse(d.hub_rtt || "{}"); } catch { /* ignore */ }
+    const consoleRtt = Number(rttMap.console || 0) || null;
+
     const health = d.via_ts ? "Tailscale"
       : (online ? (age !== null && age < 180 ? "在线" : "心跳在线") : "离线");
 
     return {
       id: d.id, name: d.name, role: roleOf(d),
       meshIp: d.mesh_ip || "", endpoint, method, via, up,
-      age, rx, tx, rate, handshake, health,
+      age, rx, tx, rate, handshake, health, rttMs: consoleRtt,
       lanCidr: d.lan_cidr || "", routes: splitRoutes(d.routes),
       p2p: d.p2p !== 0,
       live: !!lp,
@@ -805,6 +809,7 @@ export async function trafficSnapshot(hostHeader = "") {
         ...h,
         kind: h.kind === "src" ? "dst" : h.kind === "dst" ? "src" : h.kind,
       }));
+      const estMs = direct ? null : ((from.rttMs || 0) + (to.rttMs || 0) || null);
       const reason = direct
         ? "两端都能直连，包不经任何中间节点"
         : (from.up === "relay" || to.up === "relay"
@@ -813,7 +818,7 @@ export async function trafficSnapshot(hostHeader = "") {
       routeRows.push({
         from: from.name, fromIp: from.meshIp, to: to.name, toIp: to.meshIp,
         cidr: `${to.meshIp || "?"}/32`, nextHop: direct ? to.meshIp : "控制台",
-        method, hops, returnHops, reason,
+        method, hops, returnHops, reason, estMs,
       });
     }
     // 对方发布的 LAN 网段：一律经控制台（由网关那一侧再 NAT）
@@ -847,7 +852,7 @@ export async function trafficSnapshot(hostHeader = "") {
   // 每台设备的「接入链路」：它到底连到誰、经过什么
   const uplinks = links.map(l => ({
     from: l.name, fromIp: l.meshIp, method: l.method, via: l.via,
-    endpoint: l.endpoint, age: l.age, rate: l.rate,
+    endpoint: l.endpoint, age: l.age, rate: l.rate, rttMs: l.rttMs,
     fallback,
     hops: l.up === "direct"
       ? [{ name: l.name, ip: l.meshIp, kind: "src" }, { name: "目标（直连）", kind: "dst" }]
