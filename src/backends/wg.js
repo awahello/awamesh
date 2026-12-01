@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS wg_peers (
   created_at INTEGER
 );
 `);
+db.exec("CREATE INDEX IF NOT EXISTS idx_peers_pub ON wg_peers(public_key)");
 
 function profile() {
   let serverPriv = setting("wg_server_priv");

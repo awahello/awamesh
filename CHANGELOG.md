@@ -2,6 +2,12 @@
 
 本项目遵循语义化版本；`0.x` 阶段内部结构可能调整，升级前请备份 `data/`。
 
+## 0.49.22
+- 全项目体检：为热路径补索引（devices.node_token / last_seen、events.created_at、wg_peers.public_key、
+  sites.hostname、tunnels.hostname），节点每分钟的 state 查询与概览事件查询不再全表扫
+- 控制台公钥 30 秒缓存：一次 state 请求不再重复 spawn `wg show`
+- 备用入口（hub）同时认可 `endpoint` 与 `reported_endpoint`，只上报不写 endpoint 的 hub 也能被选中
+
 ## 0.49.20
 - 新增「清除隧道配置」：删掉 panel_tunnel_id/host 并停止 cloudflared，避免启动时反复连一条已删除的隧道
 

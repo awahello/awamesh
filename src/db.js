@@ -280,6 +280,12 @@ db.exec(`CREATE TABLE IF NOT EXISTS conn_samples (
   path TEXT
 )`);
 db.exec("CREATE INDEX IF NOT EXISTS idx_samples_dev ON conn_samples(device_id, at)");
+// 热路径索引：节点每个请求都按 token 查设备；概览/事件页按时间倒序取
+db.exec("CREATE INDEX IF NOT EXISTS idx_devices_token ON devices(node_token)");
+db.exec("CREATE INDEX IF NOT EXISTS idx_devices_lastseen ON devices(last_seen)");
+db.exec("CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at)");
+
+db.exec("CREATE INDEX IF NOT EXISTS idx_tunnels_host ON tunnels(hostname)");
 
 export function pruneSamples(days = 3, perDevice = 500) {
   const cut = Math.floor(Date.now() / 1000) - days * 86400;
@@ -298,6 +304,7 @@ export function pruneSamples(days = 3, perDevice = 500) {
 }
 
 // 聚合入口：一个域名 → 多个源站（负载/主备）
+
 db.exec(`CREATE TABLE IF NOT EXISTS sites (
   id TEXT PRIMARY KEY,
   hostname TEXT NOT NULL,
@@ -315,6 +322,7 @@ try { db.exec("ALTER TABLE sites ADD COLUMN upstream_host TEXT"); } catch {}
 // 老库补列（0.34.3 加的）
 try { db.exec("ALTER TABLE sites ADD COLUMN expose TEXT"); } catch {}
 try { db.exec("ALTER TABLE sites ADD COLUMN expose_port INTEGER"); } catch {}
+db.exec("CREATE INDEX IF NOT EXISTS idx_sites_host ON sites(hostname)");
 
 // 由节点执行的扫描任务（控制台到不了的内网，让那台设备自己扫）
 db.exec(`CREATE TABLE IF NOT EXISTS scan_jobs (

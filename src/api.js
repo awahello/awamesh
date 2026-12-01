@@ -309,13 +309,19 @@ function rowMeshIp(r) {
  * 就回退到库里保存的 builtin 公钥。
  * 不回退的话 state 脚本会一条对端下发都没有 —— 节点等于拿不到控制台入口。
  */
+let pubKeyCache = { key: "", at: 0 };
+
 async function consolePublicKey() {
+  // 每个 state 请求最多会问两次；30 秒内复用，少 spawn 一次 wg
+  if (pubKeyCache.key && Date.now() - pubKeyCache.at < 30_000) return pubKeyCache.key;
   const live = isManaged() ? await wg.selfPublicKey().catch(() => "") : "";
-  if (live) return live;
+  if (live) { pubKeyCache = { key: live, at: Date.now() }; return live; }
   try {
     const pf = backend().profile ? (backend().profile() || {}) : {};
     if (pf.mode === "custom") return "";                 // 自定义服务端时控制台不是 WG 服务端
-    return String(pf.builtin?.serverPub || pf.serverPub || setting("wg_server_pub") || "");
+    const k = String(pf.builtin?.serverPub || pf.serverPub || setting("wg_server_pub") || "");
+    if (k) pubKeyCache = { key: k, at: Date.now() };
+    return k;
   } catch {
     return setting("wg_server_pub") || "";
   }
@@ -875,11 +881,13 @@ export async function trafficSnapshot(hostHeader = "") {
   }
 
   // 备用入口：有公网地址的 hub 设备。节点侧脚本会在控制台失联 300s 后切到它。
-  const fbHub = db.prepare(`SELECT d.name, d.endpoint, d.wg_port FROM devices d
-    WHERE d.revoked_at IS NULL AND IFNULL(d.roles,'') LIKE '%hub%' AND IFNULL(d.endpoint,'') != ''
+  const fbHub = db.prepare(`SELECT d.name, d.endpoint, d.reported_endpoint, d.wg_port FROM devices d
+    WHERE d.revoked_at IS NULL AND IFNULL(d.roles,'') LIKE '%hub%'
+      AND (IFNULL(d.endpoint,'') != '' OR IFNULL(d.reported_endpoint,'') != '')
     ORDER BY d.name LIMIT 1`).get();
-  const fallback = fbHub
-    ? { name: fbHub.name, endpoint: fbHub.endpoint.includes(":") ? fbHub.endpoint : `${fbHub.endpoint}:${fbHub.wg_port || 51820}` }
+  const fbAddr = fbHub ? (fbHub.endpoint || fbHub.reported_endpoint || "") : "";
+  const fallback = fbHub && fbAddr
+    ? { name: fbHub.name, endpoint: fbAddr.includes(":") ? fbAddr : `${fbAddr}:${fbHub.wg_port || 51820}` }
     : null;
 
   // 每台设备的「接入链路」：它到底连到誰、经过什么
