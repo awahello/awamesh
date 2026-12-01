@@ -1764,10 +1764,15 @@ async function viewSites(main) {
             ${(s0.targets || []).map((t, i) => `
               <div style="display:flex;align-items:center;gap:8px">
                 <span class="tag ${i === 0 ? "ok" : ""}" style="min-width:44px;justify-content:center">${i === 0 ? "主" : "备" + i}</span>
+                ${s0.pickIndex === i ? `<span class="tag info" style="font-size:10px">当前</span>` : ""}
                 ${(() => {
                   const h = (s0.health || [])[i];
+                  const meta = (s0.healthMeta || [])[i];
                   const cls = h === true ? "ok" : h === false ? "bad" : "off";
-                  const tip = h === true ? "上次探测可连通" : h === false ? "上次探测连不上 → 主备模式会跳到下一个源站" : "还没探测（点「自测」）";
+                  const when = meta && meta.at ? new Date(meta.at).toLocaleTimeString() : "";
+                  const tip = h === true ? `上次探测可连通${when ? "（" + when + "）" : ""}`
+                    : h === false ? `上次探测连不上${when ? "（" + when + "）" : ""} → 主备模式会跳到下一个源站`
+                    : "还没探测（点「自测」）";
                   return `<span class="dot ${cls}" title="${tip}"></span>`;
                 })()}
                 <input class="mono stEdit" data-sid="${esc(s0.id)}" data-i="${i}" value="${esc(t)}" style="flex:1;font-size:11.5px;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--text)">

@@ -6,7 +6,7 @@ import { db } from "./db.js";
 
 /* 聚合入口：把多个源站（可跨设备、可经网关）聚合成一个域名，按负载/主备转发 */
 
-const state = { rr: new Map(), health: new Map(), server: null, port: 0 };
+const state = { rr: new Map(), health: new Map(), healthMeta: new Map(), server: null, port: 0 };
 
 /**
  * 连接复用：反代里最贵的固定开销是「每条请求都重新 TCP + TLS 握手」。
@@ -53,8 +53,17 @@ export function listSites() {
     // 每个源站最近一次探测结果：true 通 / false 不通 / null 还没探过
     health: parseTargets(s.targets).map(t => {
       const v = state.health.get(`${s.id}|${t}`);
+      const meta = state.healthMeta.get(`${s.id}|${t}`) || null;
       return v === undefined ? null : v;
     }),
+    healthMeta: parseTargets(s.targets).map(t => state.healthMeta.get(`${s.id}|${t}`) || null),
+    // 主备模式下当前会选第几个源站（0=主）；负载均衡不显示
+    pickIndex: (() => {
+      if (s.mode !== "standby") return null;
+      const list = parseTargets(s.targets);
+      const i = list.findIndex(t => state.health.get(`${s.id}|${t}`) !== false);
+      return i < 0 ? 0 : i;
+    })(),
   }));
 }
 
@@ -305,6 +314,7 @@ export function stopProxy() {
 /** 供 L4 透传复用同一份健康状态：主备切换才不会把死源站当健康 */
 export function markHealth(siteId, target, ok) {
   state.health.set(`${siteId}|${target}`, !!ok);
+  state.healthMeta.set(`${siteId}|${target}`, { ok: !!ok, at: Date.now() });
 }
 
 /** 读某个源站最近一次探测结果：undefined = 还没探过（不要当成健康） */
@@ -332,6 +342,7 @@ export function probeSites() {
       if (done) return; done = true;
       try { sock.destroy(); } catch { /* ignore */ }
       state.health.set(`${site.id}|${target}`, ok);
+      state.healthMeta.set(`${site.id}|${target}`, { ok, at: Date.now() });
       out.push({ site: site.hostname, target, ok });
       resolve(ok);
     };
