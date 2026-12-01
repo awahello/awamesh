@@ -2271,7 +2271,7 @@ async function viewSettings(main) {
           <button class="btn primary" id="savePublicUrl">保存</button>
           <button class="btn" id="testPublicUrl">测一下</button>
           <select id="panelTunnelSel" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
-            <option value="">awamesh-panel（专属，推荐）</option>
+            <option value="">选择一条已有隧道（不自动创建）</option>
             ${(ptOpts.tunnels || []).map(t => `<option value="${esc(t.id)}" ${ptOpts.current === t.id ? "selected" : ""}>${esc(t.name)}（${t.connections} 连接器 / ${(t.hosts || []).length} 条路由）</option>`).join("")}
           </select>
           <button class="btn" id="panelTunnel">把面板也走隧道</button>
@@ -2821,7 +2821,8 @@ async function viewSettings(main) {
     pt.disabled = true;
     try {
       const sel = main.querySelector("#panelTunnelSel");
-      const r = await api("/api/panel/tunnel", { method: "POST", body: JSON.stringify({ tunnelId: sel ? sel.value : "" }) });
+      if (!sel || !sel.value) throw new Error("先在下拉里选一条隧道（不会自动创建）");
+      const r = await api("/api/panel/tunnel", { method: "POST", body: JSON.stringify({ tunnelId: sel.value }) });
       if (r.connectorError) toast(`已写路由，但连接器启动失败：${r.connectorError}`, true);
       else toast(`已走隧道：${r.host} → ${r.tunnelName || String(r.tunnelId).slice(0, 8)}（连接器已启动）`);
       if (r.otherHosts && r.otherHosts.length) {

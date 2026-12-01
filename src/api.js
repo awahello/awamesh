@@ -1978,20 +1978,23 @@ export function importBundle(bundle, mode = "replace") {
 }
 
 /**
- * 面板必须用**专属隧道**（awamesh-panel）：
- * 复用它人/节点上的隧道会把 127.0.0.1:18443 回源到那台机器（例如备机），
- * 结果面板打开的是备机实例 —— 数据会被覆盖，绝对不能复用。
+ * 只使用「用户自己在 Cloudflare 上建的隧道」，不自动创建。
+ * 顺序：已保存的 > 名字 mesh > 第一条存在的。
+ * 注意：如果该隧道在别的机器上还有连接器，会把请求轮询到那台机器，面板会看到别的实例。
  */
 async function pickPanelTunnel(account) {
   const list = (await cf(`/accounts/${account}/cfd_tunnel?is_deleted=false&per_page=50`).catch(() => [])) || [];
-  const live = list.filter(t => !t.deleted_at && t.name === "awamesh-panel");
+  const live = list.filter(t => !t.deleted_at);
+  if (!live.length) {
+    throw new Error("这个账号里还没有隧道。请先在 Cloudflare Zero Trust → Networks → Tunnels 手动创建一条，再回来选择");
+  }
   const saved = setting("panel_tunnel_id");
   if (saved) {
     const hit = live.find(t => t.id === saved);
     if (hit) return hit;
   }
-  if (live.length) return live[0];
-  return ensureTunnel(account, "awamesh-panel");
+  const named = live.find(t => /^mesh$/i.test(String(t.name || "")));
+  return named || live[0];
 }
 
 /**
@@ -2091,7 +2094,10 @@ export async function exposePanelViaTunnel(req, body = {}) {
       addEvent("settings", `注意：隧道 ${tun.name} 已有 ${conns.length} 个连接器、${others.length} 条其它路由`);
     }
   }
-  tun = tun || await pickPanelTunnel(account);
+  if (!tun) {
+    if (!body?.tunnelId) throw new Error("请在下拉里选择你已有的隧道（不会自动创建）");
+    tun = await pickPanelTunnel(account);
+  }
   await publishIngress(account, tun.id, host, `http://127.0.0.1:${cfg.port}`);
 
   // DNS 改成指向隧道的 CNAME（橙云，由 CF 回源到隧道）
