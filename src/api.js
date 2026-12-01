@@ -2035,6 +2035,9 @@ export async function standbyScript(req) {
   L.push("  else");
   L.push('    echo "51820/udp 已被占用。当前 WireGuard 监听端口：" >&2');
   L.push('    wg show all listen-port 2>/dev/null || true');
+  L.push('    echo "占用 51820 的进程：" >&2');
+  L.push('    (ss -lunp 2>/dev/null | grep ":51820 " || true) >&2');
+  L.push('    docker ps -a --format "{{.Names}} {{.Status}}" 2>/dev/null | grep -i awamesh >&2 || true');
   L.push('    echo "如果是本机节点接口 awa0 占用：wg set awa0 listen-port 51821，并写进 /etc/config/network 或 wg conf 后重试。" >&2');
   L.push('    echo "否则换一台机器做备机。" >&2');
   L.push("  fi");
@@ -2177,6 +2180,8 @@ export async function standbyScript(req) {
   L.push('  echo "(while true; do /usr/local/bin/awa-standby.sh; sleep 60; done) &" >> /etc/rc.local 2>/dev/null || true');
   L.push("fi");
   L.push("");
+  L.push("# 清掉上一次失败留下的同名容器，避免它继续占着端口");
+  L.push("docker compose down --remove-orphans >/dev/null 2>&1 || true");
   L.push("docker compose up -d");
   L.push("/usr/local/bin/awa-standby.sh || true");
   L.push('echo "备机已就绪：$DIR（每分钟同步一次，主控故障自动接管）"');
@@ -2253,11 +2258,19 @@ export function standbyStatus(req) {
   return {
     enabled: !!token,
     tokenTail: token ? token.slice(-6) : "",
-    standby: {
-      ip: setting("standby_ip") || "",
-      last: Number(setting("standby_last") || 0) || null,
-      ok: setting("standby_ok") === "1",
-    },
+    standby: (() => {
+      const ip = setting("standby_ip") || "";
+      const node = ip
+        ? db.prepare("SELECT id, name, mesh_ip, roles, endpoint, reported_endpoint FROM devices WHERE revoked_at IS NULL").all()
+          .find(d => String(d.endpoint || "").startsWith(ip) || String(d.reported_endpoint || "").startsWith(ip))
+        : null;
+      return {
+        ip,
+        last: Number(setting("standby_last") || 0) || null,
+        ok: setting("standby_ok") === "1",
+        node: node ? { id: node.id, name: node.name, meshIp: node.mesh_ip, roles: String(node.roles || "") } : null,
+      };
+    })(),
     names: standbyNames(String(req?.headers?.host || "")),
     cfReady: cfReady(),
     neverFailback: setting("standby_never_failback") === "1",
@@ -2373,6 +2386,20 @@ export async function prepareStandbyDns() {
 }
 
 /** 生成「复制到备机执行」的那条命令 */
+/** 备机空闲时兼作中继：把它对应的节点打上 relay 角色（derper/frps 仍在中继页部署） */
+export function standbyAsRelay() {
+  const ip = setting("standby_ip");
+  if (!ip) throw new Error("备机还没上报地址，先让它在另一台机器上跑起来");
+  const dev = db.prepare("SELECT * FROM devices WHERE revoked_at IS NULL").all()
+    .find(d => String(d.endpoint || "").startsWith(ip) || String(d.reported_endpoint || "").startsWith(ip));
+  if (!dev) throw new Error(`没找到地址是 ${ip} 的节点；这台备机可以只做备机`);
+  const roles = new Set(String(dev.roles || "node").split(",").filter(Boolean));
+  roles.add("relay");
+  db.prepare("UPDATE devices SET roles = ? WHERE id = ?").run([...roles].join(","), dev.id);
+  addEvent("device", `${dev.name} 已标记为中继（备机空闲时兼作中继）`, dev.id);
+  return { ok: true, device: { id: dev.id, name: dev.name, roles: [...roles] } };
+}
+
 export function standbyCommand(req) {
   if (!canIssueStandby()) {
     throw Object.assign(new Error("当前是备机：要先生效接管并勾选「永不回切」，才能生成下一台备机"), { status: 400 });
@@ -2776,6 +2803,9 @@ export async function api(req, res, url, body) {
     setting("standby_never_failback", on ? "1" : "0");
     addEvent("settings", on ? "已设为永不回切（接管后保持主控）" : "已恢复默认：主控恢复后自动回切");
     return { ok: true, neverFailback: on };
+  }
+  if (url.pathname === "/api/standby/as-relay" && method === "POST") {
+    return standbyAsRelay();
   }
   if (url.pathname === "/api/standby/rotate" && method === "POST") {
     standbyToken(true);

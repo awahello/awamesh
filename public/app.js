@@ -2273,6 +2273,7 @@ async function viewSettings(main) {
           ${ha && ha.enabled ? `<div class="rows" style="margin-bottom:10px">
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">备机地址</span><span class="mono">${esc((ha.standby && ha.standby.ip) || "还没上报")}</span></div>
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">最后心跳</span><span class="mono">${ha.standby && ha.standby.last ? fmtTime(ha.standby.last) : "—"}</span></div>
+             ${ha.standby && ha.standby.node ? `<div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">同时是节点</span><span class="mono">${esc(ha.standby.node.name)} · ${esc(ha.standby.node.meshIp)} · ${esc(ha.standby.node.roles)}</span></div>` : ""}
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">备机状态</span><span class="mono">${ha.standby && ha.standby.ok ? '<span class="tag ok">容器正常</span>' : '<span class="tag warn">容器未就绪 · 不会接管</span>'}</span></div>
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">跟随切换的域名</span><span class="mono">${esc((ha.names || []).join(", ") || "未设置")}</span></div>
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">Cloudflare</span><span class="mono">${ha.cfReady ? "已配置" : "未配置（备机无法切 DNS）"}</span></div>
@@ -2289,6 +2290,7 @@ async function viewSettings(main) {
             ${ha && ha.canIssue === false
               ? `<span class="dim" style="font-size:11px;line-height:2">备机不能生成下一台：先让它接管并勾选「永不回切」转正</span>`
               : `<button class="btn" id="haCmd">生成备机安装命令</button>`}
+            ${ha && ha.standby && ha.standby.node && !String(ha.standby.node.roles || "").includes("relay") ? `<button class="btn" id="haRelay">把备机设为中继</button>` : ""}
             ${ha && ha.enabled && ha.canIssue !== false ? `<button class="btn danger" id="haRotate">重置备机凭据</button>` : ""}
           </div>
         </div>
@@ -2834,6 +2836,15 @@ async function viewSettings(main) {
       toast("已转正：本机永久为主控");
       renderView();
     } catch (e) { toast(e.message, true); haNever.checked = false; }
+  };
+
+  const haRelay = main.querySelector("#haRelay");
+  if (haRelay) haRelay.onclick = async () => {
+    try {
+      const r = await api("/api/standby/as-relay", { method: "POST", body: "{}" });
+      toast(`已标记 ${r.device.name} 为中继；到「中继节点」页部署 derper/frps 后生效`);
+      renderView();
+    } catch (e) { toast(e.message, true); }
   };
 
   const haRot = main.querySelector("#haRotate");
