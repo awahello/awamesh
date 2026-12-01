@@ -3,6 +3,7 @@
  * 任何一条挂了就说明改坏了，先修这条再合并。
  */
 import { spawn } from "node:child_process";
+import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -347,6 +348,29 @@ try {
 
   const pd = await req("/api/standby/prepare-dns", { method: "POST", body: "{}" });
   ok("修复 DNS 条件不足时给出可读错误", pd.status === 400 && /Endpoint|Cloudflare/.test(pd.body.error || ""), pd.text.slice(0, 120));
+
+  // ---- 回归 36：非标准端口入口要把裸域名补回端口（0.49.57）----
+  // 上游按「去掉端口的 Host」生成绝对地址，客户端在 :18080 下会退回 :80 取资源，
+  // 表现就是 CSS 全丢 + 图片 net::ERR_BLOCKED_BY_ORB。
+  const echo = http.createServer((_q, s) => {
+    s.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    s.end('<!doctype html><link href="http://127.0.0.1/a.css">'
+      + '<style>b{background:url(//127.0.0.1/b.webp)}</style><a href="//127.0.0.1/c">x</a>');
+  });
+  await new Promise(r => echo.listen(0, "127.0.0.1", r));
+  const echoPort = echo.address().port;
+  await req("/api/sites", { method: "POST", body: JSON.stringify({ hostname: "127.0.0.1", targets: `127.0.0.1:${echoPort}` }) });
+  const phtml = await new Promise((resolve) => {
+    const rq = http.request({ host: "127.0.0.1", port: PROXY, path: "/", headers: { host: `127.0.0.1:${PROXY}` } }, (rs) => {
+      let b = ""; rs.setEncoding("utf8"); rs.on("data", c => { b += c; }); rs.on("end", () => resolve(b));
+    });
+    rq.on("error", () => resolve(""));
+    rq.end();
+  });
+  ok("非标准端口入口：绝对地址补回端口", phtml.includes(`http://127.0.0.1:${PROXY}/a.css`), phtml.slice(0, 160));
+  ok("非标准端口入口：协议相对地址补回端口", phtml.includes(`//127.0.0.1:${PROXY}/b.webp`), phtml.slice(0, 160));
+  ok("非标准端口入口：不双写端口", !!phtml && !phtml.includes(`:${PROXY}:${PROXY}`), phtml.slice(0, 160));
+  echo.close();
 
 } finally {
   srv.kill();

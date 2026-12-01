@@ -174,6 +174,16 @@ function proxyOnce(req, res, target, body, opts = {}) {
       //    Emlog / WordPress 这类应用常把站点地址写成 http，导致样式全丢。
       const needHttps = !compatMode && forceHttps && (proto === "https" || opts.httpsAssets) && host && isHtml && plain;
 
+      // ③ 3xx 的 Location 同样要带端口，否则 /admin/ 这类跳转会把浏览器送到 :80 的默认站
+      if (!compatMode && out.location) {
+        const hp2 = /^(\[[^\]]+\]|[^:]+):(\d+)$/.exec(host);
+        if (hp2) {
+          const b2 = hp2[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          out.location = String(out.location).replace(
+            new RegExp(`^(https?://)${b2}(?![\\w.:-])`, "i"), `$1${hp2[1]}:${hp2[2]}`);
+        }
+      }
+
       if (compatMode || !isHtml || !plain || (!rewriteEnabled && !needHttps)) {
         res.writeHead(pres.statusCode || 502, out);
         pres.pipe(res);
@@ -212,6 +222,23 @@ function proxyOnce(req, res, target, body, opts = {}) {
             // 再处理 CSS 里 url(http://host/...)
             const cssRe = new RegExp(`url\\((["\']?)http://${h}`, "gi");
             html = html.replace(cssRe, "url($1https://" + host);
+          }
+          // ② 端口补全（默认开）：上游拿到的是「去掉端口」的 Host（见 headers.host 那段），
+          //    应用据此生成的绝对地址全是不带端口的裸域名。客户端在 :18080 这类非标准端口下，
+          //    浏览器会退回 :80/:443 取资源 —— 静态文件 404/502、图片被 ORB 拦
+          //    （net::ERR_BLOCKED_BY_ORB），表现就是「CSS 全丢 + 侧栏一直 Loading」。
+          //    这里把裸域名补回真实端口；已经带端口的 URL 由负向断言排除，不会双写。
+          const hp = /^(\[[^\]]+\]|[^:]+):(\d+)$/.exec(host);
+          if (hp && !compatMode) {
+            const bare = hp[1], port = hp[2];
+            const isStd = (proto === "https" && port === "443") || (proto !== "https" && port === "80");
+            if (!isStd) {
+              const b = bare.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              // 绝对地址：href/src/content/canonical、CSS url()、JS 字符串字面量全覆盖
+              html = html.replace(new RegExp(`(https?)://${b}(?![\\w.:-])`, "gi"), `$1://${bare}:${port}`);
+              // 协议相对地址：background-image: url(//host/x.webp) 就是这种写法
+              html = html.replace(new RegExp(`(^|[\\s"'(=])//${b}(?![\\w.:-])`, "gi"), `$1//${bare}:${port}`);
+            }
           }
           if (rewriteEnabled && !compatMode) {
             // 只改属性值里的内网地址，绝不碰 <script> 里的普通字符串
