@@ -2301,7 +2301,7 @@ async function viewSettings(main) {
         <div class="card-h"><b>动态公网 IP（DDNS）</b><span>${ha && ha.ddns && ha.ddns.enabled ? "已开启" : "未开启"}</span></div>
         <p class="dim" style="font-size:11px;margin:0 0 8px">
           OpenWrt / 家宽的公网 IP 会变。开启后每 ${esc(String((ha && ha.ddns && ha.ddns.intervalMin) || 5))} 分钟检查一次，
-          变了就更新 Cloudflare 的 A 记录（TTL 60）。<b>WireGuard 用的域名必须是灰云</b>。
+          变了就更新 Cloudflare 的 A 记录（TTL 60）。<b>WireGuard 的 mesh 域名必须是灰云</b>；面板域名（如 awamesh.xxx）可以橙云，切 DNS 时会保留它原来的代理设置。
         </p>
         <div class="rows" style="margin-bottom:8px">
           <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">当前公网 IP</span><span class="mono">${esc((ha && ha.ddns && ha.ddns.ip) || "—")}</span></div>

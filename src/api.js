@@ -2120,9 +2120,12 @@ export async function standbyScript(req) {
   L.push('  R=$(curl -sS --max-time 10 "https://api.cloudflare.com/client/v4/zones/$ZID/dns_records?name=$N" -H "Authorization: Bearer $CFTOKEN")');
   L.push('  ID=$(printf \'%s\' "$R" | sed -n \'s/.*"id":"\\([a-f0-9]\\{32\\}\\)".*/\\1/p\' | head -1)');
   L.push('  [ -n "$ID" ] || { log "找不到 $N 的记录"; return 1; }');
+  L.push('  # WG 域名必须灰云（UDP 不能过 CF 代理）；面板域名保持它原本的橙/灰设置');
+  L.push('  FORCE=0; [ "$N" = "$WG_NAME" ] && FORCE=1; [ "${N#mesh.}" != "$N" ] && FORCE=1');
+  L.push('  if [ "$FORCE" = "1" ]; then DATA="{\\"content\\":\\"$IP\\",\\"ttl\\":60,\\"proxied\\":false}"; else DATA="{\\"content\\":\\"$IP\\",\\"ttl\\":60}"; fi');
   L.push('  curl -sS --max-time 10 -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZID/dns_records/$ID" \\');
   L.push('    -H "Authorization: Bearer $CFTOKEN" -H "Content-Type: application/json" \\');
-  L.push('    --data "{\\"content\\":\\"$IP\\",\\"ttl\\":60,\\"proxied\\":false}" >/dev/null && log "DNS $N -> $IP"');
+  L.push('    --data "$DATA" >/dev/null && log "DNS $N -> $IP"');
   L.push("}");
   L.push("flip() { echo \"$NAMES\" | tr ',' '\\n' | while read -r n; do [ -n \"$n\" ] && dns_set \"$n\" \"$1\" || true; done; }");
   L.push("");
@@ -2447,9 +2450,12 @@ export async function ddnsRun(namesOverride = "") {
       const rec = list.find(r => r.type === "A") || list[0];
       if (!rec) { out.push({ name, ok: false, reason: "没有 A 记录（先手动建一条）" }); continue; }
       if (String(rec.content) === ip) { out.push({ name, ok: true, changed: false, ip }); continue; }
+      const wgHost = String(setting("wg_endpoint") || "").replace(/^\[/, "").split(":")[0];
+      const patch = { content: ip, ttl: 60 };
+      if (name === wgHost) patch.proxied = false;   // WG 必须灰云；面板域名保持原样
       await cf(`/zones/${zone.id}/dns_records/${rec.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ content: ip, ttl: 60 }),
+        body: JSON.stringify(patch),
       });
       out.push({ name, ok: true, changed: true, ip, from: rec.content });
     } catch (e) {
