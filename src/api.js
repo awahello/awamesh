@@ -2030,7 +2030,11 @@ export async function standbyScript(req) {
   L.push("");
   L.push("# 预检：51820/udp 必须是空闲的，否则容器起不来（典型：这台其实是主控）");
   L.push('if command -v ss >/dev/null 2>&1 && ss -lun 2>/dev/null | grep -q ":51820 "; then');
-  L.push('  if docker ps --format "{{.Names}}" 2>/dev/null | grep -q "^awamesh$"; then');
+  L.push('  # 占用者如果就是自己的备机容器：说明已经装过，继续走更新流程，不要中止');
+  L.push('  SELFHOLD=$(docker ps --filter publish=51820 --format "{{.Names}}" 2>/dev/null | head -1)');
+  L.push('  if [ "$SELFHOLD" = "awamesh-standby" ]; then');
+  L.push('    echo "检测到备机容器已在运行（端口由它自己占用），继续更新"');
+  L.push('  elif docker ps --format "{{.Names}}" 2>/dev/null | grep -qx "awamesh"; then');
   L.push('    echo "这台机器已经在跑 awamesh（很可能就是主控）。备机必须换一台机器安装。" >&2');
   L.push("  else");
   L.push('    echo "51820/udp 已被占用。当前 WireGuard 监听端口：" >&2');
@@ -2041,8 +2045,8 @@ export async function standbyScript(req) {
   L.push('    docker ps --format "{{.Names}}  {{.Image}}  {{.Ports}}" 2>/dev/null | grep 51820 >&2 || true');
   L.push('    echo "如果是本机节点接口 awa0 占用：wg set awa0 listen-port 51821，并写进 /etc/config/network 或 wg conf 后重试。" >&2');
   L.push('    echo "否则换一台机器做备机。" >&2');
+  L.push("    exit 1");
   L.push("  fi");
-  L.push("  exit 1");
   L.push("fi");
   L.push("");
   L.push('DIR=/opt/awamesh-standby');
