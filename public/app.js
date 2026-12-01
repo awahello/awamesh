@@ -128,11 +128,11 @@ function render() {
     <div class="shell">
       <aside class="side" id="side">
         <div class="brand">${logo(20)}<b>awamesh</b>
-          ${S.role !== "standby"
-            ? `<span class="role-tag main">主控</span>`
-            : (S.standbyActive
-              ? `<span class="role-tag ${S.neverFailback ? "main" : "on"}">${S.neverFailback ? "主控·已转正" : "已接管"}</span>`
-              : `<span class="role-tag">备控</span>`)}
+          ${S.role === "standby"
+            ? (S.standbyActive
+              ? `<span class="role-tag ${S.neverFailback ? "main" : "on"}">${S.neverFailback ? "已转正" : "已接管"}</span>`
+              : `<span class="role-tag">备控</span>`)
+            : ""}
         </div>
         ${navHtml()}
         <div class="side-foot">v${esc(S.version)} · ${esc(S.backend)}${S.backend === "mock" ? `<br><span style="color:var(--warn)">演示数据</span>` : ""}<br><a href="#" data-act="logout">退出登录</a><div class="copy">© <a href="https://www.akkdiy.cn" target="_blank" rel="noopener noreferrer">www.akkdiy.cn</a></div></div>
@@ -150,11 +150,11 @@ function renderLogin() {
     <div class="login-wrap">
       <form class="login" id="loginForm">
         <div class="brand">${logo(20)}<b>awamesh</b>
-          ${S.role !== "standby"
-            ? `<span class="role-tag main">主控</span>`
-            : (S.standbyActive
-              ? `<span class="role-tag ${S.neverFailback ? "main" : "on"}">${S.neverFailback ? "主控·已转正" : "已接管"}</span>`
-              : `<span class="role-tag">备控</span>`)}
+          ${S.role === "standby"
+            ? (S.standbyActive
+              ? `<span class="role-tag ${S.neverFailback ? "main" : "on"}">${S.neverFailback ? "已转正" : "已接管"}</span>`
+              : `<span class="role-tag">备控</span>`)
+            : ""}
         </div>
         <p class="hint">自托管组网控制台 · 请输入后台口令</p>
         <input id="secret" placeholder="后台口令" autofocus>
@@ -224,7 +224,7 @@ async function viewOverview(main, silent) {
   S.data.overview = d;
   const checks = d.checks || [];
   const nBad = checks.filter(c => c.level === "bad").length;
-  const nWarn = checks.filter(c => c.level === "warn").length;
+  const nWarn = checks.filter(c => c.level === "warn").length;   // off（未配置的可选项）不计入
   const overall = nBad
     ? { cls: "bad", t: "服务异常", s: `${nBad} 项异常 · ${nWarn} 项注意` }
     : nWarn
@@ -250,9 +250,9 @@ async function viewOverview(main, silent) {
       <div class="rows checks">
         ${checks.map(c => `
           <div class="row">
-            <span class="cell"><span class="dot ${c.level === "ok" ? "ok" : c.level === "bad" ? "bad" : "warn"}"></span> ${esc(c.name)}</span>
+            <span class="cell"><span class="dot ${c.level === "ok" ? "ok" : c.level === "bad" ? "bad" : c.level === "off" ? "off" : "warn"}"></span> ${esc(c.name)}</span>
             <span class="cell muted" style="white-space:normal">${esc(c.detail)}</span>
-            <span class="cell"><span class="tag ${c.level === "ok" ? "ok" : c.level === "bad" ? "bad" : "warn"}">${c.level === "ok" ? "正常" : c.level === "bad" ? "异常" : "注意"}</span></span>
+            <span class="cell"><span class="tag ${c.level === "ok" ? "ok" : c.level === "bad" ? "bad" : c.level === "off" ? "" : "warn"}">${c.level === "ok" ? "正常" : c.level === "bad" ? "异常" : c.level === "off" ? "未配置" : "注意"}</span></span>
           </div>`).join("") || `<div class="empty">还没有检查项</div>`}
       </div>
     </div>

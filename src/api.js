@@ -116,7 +116,7 @@ export function healthChecks(devices, req) {
   const hubs = live.filter(d => String(d.roles || "").includes("hub"));
   const hubReady = hubs.filter(d => d.endpoint).length;
   add("hub", "Hub（第二服务端）",
-    hubs.length === 0 ? "warn" : (hubReady ? "ok" : "bad"),
+    hubs.length === 0 ? "off" : (hubReady ? "ok" : "bad"),
     hubs.length ? `${hubReady}/${hubs.length} 有公网地址` : "未配置：控制台挂掉后数据面会中断");
 
   const tunnels = db.prepare("SELECT * FROM tunnels").all().filter(t => t.source === "awamesh");
@@ -137,23 +137,23 @@ export function healthChecks(devices, req) {
   const sbFresh = sbLast && (now() - sbLast < 300);
   const sbVer = setting("standby_ver") || "";
   add("standby", "备机",
-    sbIp ? (sbFresh ? (sbVer && sbVer !== cfg.version ? "warn" : "ok") : "warn") : "warn",
+    sbIp ? (sbFresh ? (sbVer && sbVer !== cfg.version ? "warn" : "ok") : "warn") : "off",
     sbIp
       ? `${sbIp}，心跳 ${Math.max(0, Math.round((now() - sbLast) / 60))} 分钟前${sbFresh ? "" : "（超时：备机可能已停止）"}${sbVer ? ` · v${sbVer}${sbVer !== cfg.version ? "（与本机不一致，待自动同步）" : ""}` : ""}`
       : "未配置（可选，用于自动接管）");
 
   const dd = ddnsStatus();
   add("ddns", "动态 IP（DDNS）",
-    !dd.enabled ? "warn" : (dd.ip ? "ok" : "warn"),
+    !dd.enabled ? "off" : (dd.ip ? "ok" : "warn"),
     dd.enabled ? (dd.ip ? `已更新到 ${dd.ip}` : "已开启，但还没成功取到公网 IP") : "未开启");
 
   const pubCount = db.prepare("SELECT COUNT(*) c FROM tunnels WHERE source = 'awamesh'").get().c;
   const tsOn = !!secretSetting("ts_authkey", process.env.AWA_TS_AUTHKEY || "");
-  add("tailscale", "Tailscale 兜底", tsOn ? "ok" : "warn",
+  add("tailscale", "Tailscale 兜底", tsOn ? "ok" : "off",
     tsOn ? "已配置：UDP 被封时走 DERP" : "未配置（可选，UDP 被封时的兜底通道）");
 
   const lanCount = db.prepare("SELECT COUNT(*) c FROM devices WHERE revoked_at IS NULL AND IFNULL(lan_cidr,'') != ''").get().c;
-  add("lan", "内网发布", lanCount ? "ok" : "warn",
+  add("lan", "内网发布", lanCount ? "ok" : "off",
     lanCount ? `${lanCount} 个内网网段已发布到 mesh` : "未发布（可选，用于访问节点后面的 LAN）");
 
   const epHost = String(setting("wg_endpoint") || "").replace(/^\[/, "").split(":")[0];
@@ -171,12 +171,12 @@ export function healthChecks(devices, req) {
   try { conn = connectorStatus(); } catch { /* ignore */ }
   const panelHost = setting("panel_tunnel_host") || "";
   add("panel", "面板入口",
-    panelHost ? (conn && conn.running ? "ok" : "warn") : "warn",
+    panelHost ? (conn && conn.running ? "ok" : "warn") : "off",
     panelHost
       ? (conn && conn.running ? `隧道 ${panelHost} · 连接器运行中，接管无需改 DNS` : `隧道 ${panelHost} · 连接器未运行`)
       : "走 NPM / 直连：主控挂掉后需手动把域名指向备机，才能打开面板");
 
-  add("cf", "Cloudflare", cfReady() ? "ok" : "warn",
+  add("cf", "Cloudflare", cfReady() ? "ok" : "off",
     cfReady() ? "Token 可用" : "未配置（DNS / 隧道 / 清缓存不可用）");
 
   return out;
