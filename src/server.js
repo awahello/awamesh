@@ -582,10 +582,21 @@ const server = http.createServer(async (req, res) => {
         "else",
         "  echo 0 > /tmp/awa.nohs",
         "fi");
+      // 控制台端点单独拿出来：既给下面的回切守护用，也用来回写配置文件
+      const conPeer = (data.peers || []).find(x => x.name === "控制台");
+      if (conPeer && conPeer.endpoint) {
+        lines.push(`CONEP='${String(conPeer.endpoint).replace(/'/g, "'\\''")}'`);
+      }
       for (const x of data.peers) {
         const ep = x.endpoint && x.endpoint !== "-" ? `endpoint ${q(x.endpoint)} ` : "";
         lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} allowed-ips ${q(x.allowed)} ${ep}persistent-keepalive 25 2>/dev/null || true`);
       }
+      // 配置文件也要跟着改：否则节点重启会用回旧 IP，直到下一轮守护修正
+      lines.push(`CONF="/etc/wireguard/$IFACE.conf"`);
+      lines.push(`if [ -f "$CONF" ] && [ -n "$CONEP" ]; then`);
+      lines.push(`  sed -i "s|^Endpoint[[:space:]]*=.*|Endpoint = $CONEP|" "$CONF" 2>/dev/null || true`);
+      lines.push(`fi`);
+
       // 清理控制台已经不认的 peer（吊销/删除的设备）
       // 只有确实拿到了对端列表才清理；列表为空时绝不能执行（否则会把所有对端删光）
       if (data.peers.length) {

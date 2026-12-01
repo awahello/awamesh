@@ -58,6 +58,7 @@ try {
   ok("state 是可执行脚本（含 wg set，不是 PEER 数据行）",
     st.text.includes("wg set") && !/^PEER /m.test(st.text), st.text.slice(0, 120));
   ok("state 里有 keepalive 与 allowed-ips", /allowed-ips/.test(st.text) && /persistent-keepalive/.test(st.text));
+  ok("state 会回写配置文件 Endpoint", st.text.includes('CONF="/etc/wireguard/$IFACE.conf"') && st.text.includes("Endpoint = $CONEP"));
 
   // ---- 回归 2：401 不自毁（0.31.2）----
   const bad = await req("/api/join/state?format=shell", { headers: { authorization: "Bearer nt_deadbeefdeadbeef" } });
