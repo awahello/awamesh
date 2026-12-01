@@ -139,7 +139,7 @@ export function healthChecks(devices, req) {
   add("standby", "备机",
     sbIp ? (sbFresh ? (sbVer && sbVer !== cfg.version ? "warn" : "ok") : "warn") : "warn",
     sbIp
-      ? `${sbIp}，心跳 ${Math.max(0, Math.round((now() - sbLast) / 60))} 分钟前${sbVer ? ` · v${sbVer}${sbVer !== cfg.version ? "（与本机不一致，待自动同步）" : ""}` : ""}`
+      ? `${sbIp}，心跳 ${Math.max(0, Math.round((now() - sbLast) / 60))} 分钟前${sbFresh ? "" : "（超时：备机可能已停止）"}${sbVer ? ` · v${sbVer}${sbVer !== cfg.version ? "（与本机不一致，待自动同步）" : ""}` : ""}`
       : "未配置（可选，用于自动接管）");
 
   const dd = ddnsStatus();
@@ -2475,6 +2475,10 @@ export async function standbyScript(req) {
   L.push('    rm -f "$HIT"');
   L.push("    # 版本对齐：主控升级后备机自动跟到同一版本（未接管时做，不影响服务）");
   L.push('    PVER=$(curl -fsS --max-time 5 "$PANEL/api/health" 2>/dev/null | sed -n \'s/.*"version":"\\([^"]*\\)".*/\\1/p\' | head -1)');
+  L.push('    if [ -z "$PVER" ] && [ -n "$A_IP" ]; then');
+  L.push('      PVER=$(curl -fsS --max-time 5 "http://$A_IP:18443/api/health" 2>/dev/null | sed -n \'s/.*"version":"\\([^"]*\\)".*/\\1/p\' | head -1)');
+  L.push("    fi");
+  L.push('    if [ -z "$PVER" ]; then log "取不到主控版本（$PANEL 与 $A_IP 都不通），跳过自动升级"; fi');
   L.push('    LVER=$(curl -fsS --max-time 3 http://127.0.0.1:18443/api/health 2>/dev/null | sed -n \'s/.*"version":"\\([^"]*\\)".*/\\1/p\' | head -1)');
   L.push('    if [ -n "$PVER" ] && [ -n "$LVER" ] && [ "$PVER" != "$LVER" ]; then');
   L.push('      log "版本不一致（主控 $PVER / 本机 $LVER），准备对齐"');
@@ -2668,7 +2672,9 @@ export function standbyStatus(req) {
       return {
         ip,
         last: Number(setting("standby_last") || 0) || null,
-        ok: setting("standby_ok") === "1",
+        // 心跳超过 5 分钟没更新：不再显示「容器正常」（备机可能被停了）
+        ok: setting("standby_ok") === "1" && (Number(setting("standby_last") || 0) > 0)
+          && (now() - Number(setting("standby_last") || 0) < 300),
         ver: setting("standby_ver") || "",
         node: node ? { id: node.id, name: node.name, meshIp: node.mesh_ip, roles: String(node.roles || "") } : null,
       };
