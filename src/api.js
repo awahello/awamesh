@@ -1919,6 +1919,43 @@ export function importBundle(bundle, mode = "replace") {
   return { ok: true, mode: replace ? "replace" : "merge", counts };
 }
 
+/**
+ * 把面板本身也发布到 Cloudflare 隧道。
+ * 好处：接管时不用切 DNS——隧道 token 存在库里，备机起来后自动接同一条隧道，
+ * Cloudflare 会把请求分给活着的那个连接器。
+ */
+export async function exposePanelViaTunnel(req) {
+  if (!cfReady()) throw new Error("先配 Cloudflare Token 与 Account ID");
+  const host = String(req?.headers?.host || "").split(":")[0];
+  if (!host || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) throw new Error("请用域名访问面板后再操作");
+  const zone = await zoneFor(host);
+  if (!zone) throw new Error(`${host} 不在已托管的 Cloudflare zone 里`);
+
+  const account = cfAccount();
+  const tun = await ensureTunnel(account, "awamesh-panel");
+  await publishIngress(account, tun.id, host, `http://127.0.0.1:${cfg.port}`);
+
+  // DNS 改成指向隧道的 CNAME（橙云，由 CF 回源到隧道）
+  const list = (await cf(`/zones/${zone.id}/dns_records?name=${encodeURIComponent(host)}`)) || [];
+  const old = list.find(r => r.name === host);
+  if (old) await cf(`/zones/${zone.id}/dns_records/${old.id}`, { method: "DELETE" }).catch(() => {});
+  await cf(`/zones/${zone.id}/dns_records`, {
+    method: "POST",
+    body: JSON.stringify({
+      type: "CNAME", name: host,
+      content: `${tun.id}.cfargotunnel.com`,
+      proxied: true, ttl: 1,
+    }),
+  });
+
+  const token = await tunnelToken(account, tun.id);
+  setting("panel_tunnel_id", tun.id);
+  setting("panel_tunnel_host", host);
+  if (token) startConnector(token).catch(() => {});
+  addEvent("settings", `面板已改走隧道：${host} → ${tun.id}`);
+  return { ok: true, host, tunnelId: tun.id, connector: connectorStatus() };
+}
+
 /* ---------------- 主备高可用（B 方案）：备机热备 + 自动接管/回切 ---------------- */
 
 const shq = (v) => `'${String(v ?? "").replace(/'/g, "'\\''")}'`;
@@ -2832,6 +2869,9 @@ export async function api(req, res, url, body) {
   }
   if (url.pathname === "/api/standby/prepare-dns" && method === "POST") {
     return await prepareStandbyDns();
+  }
+  if (url.pathname === "/api/panel/tunnel" && method === "POST") {
+    return await exposePanelViaTunnel(req);
   }
   if (url.pathname === "/api/auto/setup" && method === "POST") {
     return await autoSetup(req);

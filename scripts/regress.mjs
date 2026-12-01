@@ -300,6 +300,9 @@ try {
   const as = await req("/api/auto/setup", { method: "POST", body: "{}" });
   ok("一键配置在条件不足时给出可读错误", as.status === 400 && /Cloudflare|域名/.test(as.body.error || ""), as.text.slice(0, 120));
 
+  const pt = await req("/api/panel/tunnel", { method: "POST", body: "{}" });
+  ok("面板隧道在条件不足时报错", pt.status >= 400 && /Cloudflare|域名/.test(pt.body.error || ""), pt.text.slice(0, 120));
+
   const pd = await req("/api/standby/prepare-dns", { method: "POST", body: "{}" });
   ok("修复 DNS 条件不足时给出可读错误", pd.status === 400 && /Endpoint|Cloudflare/.test(pd.body.error || ""), pd.text.slice(0, 120));
 

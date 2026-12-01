@@ -751,6 +751,23 @@ if (cfg.backend === "mock") {
 }
 ensureAdminCredential();
 
+// 面板已发布到隧道时：重启/接管后自动接上同一条隧道（备机导入数据后无需人工干预）
+if (setting("panel_tunnel_id")) {
+  (async () => {
+    try {
+      const { cfEnabled, cfAccount, tunnelToken } = await import("./cloudflare.js");
+      if (!cfEnabled()) return;
+      const token = await tunnelToken(cfAccount(), setting("panel_tunnel_id"));
+      if (!token) return;
+      const { startConnector } = await import("./connector.js");
+      await startConnector(token);
+      log(`[tunnel] 面板隧道连接器已启动（${setting("panel_tunnel_host") || setting("panel_tunnel_id")}）`);
+    } catch (e) {
+      log("[tunnel] 面板隧道启动失败：" + e.message);
+    }
+  })();
+}
+
 if (cfg.backend === "mock") { demoHeartbeat(); setInterval(demoHeartbeat, 30_000).unref(); }
 pruneEvents();
 setInterval(pruneEvents, 6 * 3600 * 1000).unref();

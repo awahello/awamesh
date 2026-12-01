@@ -2254,6 +2254,7 @@ async function viewSettings(main) {
         <div style="display:flex;gap:8px">
           <button class="btn primary" id="savePublicUrl">保存</button>
           <button class="btn" id="testPublicUrl">测一下</button>
+          <button class="btn" id="panelTunnel">把面板也走隧道</button>
         </div>
         <div id="publicUrlOut"></div>
       </div>
@@ -2727,6 +2728,18 @@ async function viewSettings(main) {
     try { await navigator.clipboard.writeText(cmd); toast("已复制，在服务器上执行即可"); }
     catch { toast("复制失败，请手动选择", true); }
   };
+  const pt = main.querySelector("#panelTunnel");
+  if (pt) pt.onclick = async () => {
+    if (!confirm("把面板域名改成 Cloudflare 隧道？\n\n会替换该域名的 DNS 记录（原来是 A 记录指向 NPM）。\n之后接管备机时域名不用切，隧道会自动接上。")) return;
+    pt.disabled = true;
+    try {
+      const r = await api("/api/panel/tunnel", { method: "POST", body: "{}" });
+      toast(`已走隧道：${r.host} → ${String(r.tunnelId).slice(0, 8)}…（连接器已启动）`);
+      renderView();
+    } catch (e) { toast(e.message, true); }
+    finally { pt.disabled = false; }
+  };
+
   main.querySelector("#savePublicUrl").onclick = async () => {
     try {
       await api("/api/settings/public-url", { method: "POST", body: JSON.stringify({ url: main.querySelector("#publicUrlInput").value }) });
