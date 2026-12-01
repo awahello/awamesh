@@ -322,6 +322,7 @@ try { db.exec("ALTER TABLE sites ADD COLUMN upstream_host TEXT"); } catch {}
 // 老库补列（0.34.3 加的）
 try { db.exec("ALTER TABLE sites ADD COLUMN expose TEXT"); } catch {}
 try { db.exec("ALTER TABLE sites ADD COLUMN expose_port INTEGER"); } catch {}
+try { db.exec("ALTER TABLE sites ADD COLUMN force_primary INTEGER DEFAULT 0"); } catch {}
 db.exec("CREATE INDEX IF NOT EXISTS idx_sites_host ON sites(hostname)");
 
 // 由节点执行的扫描任务（控制台到不了的内网，让那台设备自己扫）

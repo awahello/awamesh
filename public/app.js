@@ -1629,6 +1629,16 @@ async function viewPublishPage(main) {
       setTimeout(render, 900);
     } catch (e) { out.innerHTML = `<div style="color:var(--bad);font-size:12px;margin-top:8px">${esc(e.message)}</div>`; }
   };
+  main.querySelectorAll("[data-force]").forEach(b => {
+    b.onclick = async () => {
+      try {
+        const cur = b.classList.contains("primary") ? 0 : 1;
+        await api(`/api/sites/${encodeURIComponent(b.dataset.force)}/force`, { method: "POST", body: JSON.stringify({ on: cur }) });
+        renderView();
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+
   main.querySelectorAll("[data-trace]").forEach(b => {
     b.onclick = async () => {
       try {
@@ -1769,6 +1779,7 @@ async function viewSites(main) {
             ${s0.expose === "tunnel" ? `<button class="btn sm ${s0.passthrough ? "primary" : ""}" data-pass="${esc(s0.id)}" title="走 L4 透传：按 Host 选后端、字节原样转发（保留主备/负载，且不改页面）">${s0.passthrough ? "直通中" : "直通源站"}</button>` : ""}
             <button class="btn sm" data-selftest="${esc(s0.id)}">自测</button>
             <button class="btn sm" data-purge="${esc(s0.id)}" title="清掉这个域名的 Cloudflare 边缘缓存（页面没样式 / 还是旧内容时先点这个）">清缓存</button>
+            <button class="btn sm ${Number(s0.force_primary || 0) === 1 ? "primary" : ""}" data-force="${esc(s0.id)}" title="忽略探测结果，永远用第一个源站">${Number(s0.force_primary || 0) === 1 ? "已强制主" : "强制主源站"}</button>
             <button class="btn sm" data-trace="${esc(s0.id)}" title="看这个站点会选哪个源站、后端返回什么">追踪</button>
             <button class="btn sm danger" data-del="${esc(s0.id)}">删除</button>
           </div>
@@ -2203,6 +2214,16 @@ ${need.map(p => `      - "${p}:${d.port || 18080}"`).join("\n")}</div>
   main.querySelectorAll("[data-down]").forEach(b => {
     b.onclick = () => move(b.dataset.down, Number(b.dataset.i), Number(b.dataset.i) + 1);
   });
+  main.querySelectorAll("[data-force]").forEach(b => {
+    b.onclick = async () => {
+      try {
+        const cur = b.classList.contains("primary") ? 0 : 1;
+        await api(`/api/sites/${encodeURIComponent(b.dataset.force)}/force`, { method: "POST", body: JSON.stringify({ on: cur }) });
+        renderView();
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+
   main.querySelectorAll("[data-trace]").forEach(b => {
     b.onclick = async () => {
       try {

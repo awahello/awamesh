@@ -81,6 +81,9 @@ try {
   const site = await req("/api/sites", { method: "POST", body: JSON.stringify({ hostname: "r.test", targets: "10.0.0.109:8000" }) });
   ok("建站返回 dns 字段", site.status === 200 && site.body.dns && typeof site.body.dns.ok === "boolean", JSON.stringify(site.body).slice(0, 160));
   const sites = await req("/api/sites");
+  const fz = await req(`/api/sites/${sites.body.sites[0].id}/force`, { method: "POST", body: JSON.stringify({ on: true }) });
+  ok("可强制主源站", fz.status === 200 && fz.body.on === true, fz.text.slice(0, 80));
+
   const strace = await req(`/api/sites/${sites.body.sites[0].id}/trace`);
   ok("站点追踪可用", strace.status === 200 && strace.body.ok === true && !!strace.body.pick, strace.text.slice(0, 120));
 

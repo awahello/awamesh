@@ -71,6 +71,9 @@ export function listSites() {
 export function pickTarget(site) {
   const list = site.targets || [];
   if (!list.length) return null;
+  if (site.mode === "standby" && Number(site.force_primary || 0) === 1) {
+    return list[0];   // 强制主源站：完全忽略探测结果
+  }
   if (site.mode === "standby") {
     // 失败标记只保留 20 秒：超过就重新试主源站。
     // 否则一次抖动会把流量永久压在备站上（之前“明明主是好的却一直走备”就是这个）。

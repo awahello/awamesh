@@ -3645,6 +3645,13 @@ export async function api(req, res, url, body) {
     return scanSubnet(body?.cidr, String(body?.ports || "").split(/[,\s]+/).filter(Boolean), body?.focus);
   }
 
+  if (/^\/api\/sites\/[^/]+\/force$/.test(url.pathname) && method === "POST") {
+    const id = url.pathname.split("/")[3];
+    const on = body?.on ? 1 : 0;
+    db.prepare("UPDATE sites SET force_primary = ? WHERE id = ?").run(on, id);
+    addEvent("site", on ? "已设为强制主源站（忽略探测结果）" : "已取消强制主源站");
+    return { ok: true, on: !!on };
+  }
   if (/^\/api\/sites\/[^/]+\/trace$/.test(url.pathname) && method === "GET") {
     return await siteTrace(url.pathname.split("/")[3]);
   }
