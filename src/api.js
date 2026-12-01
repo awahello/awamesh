@@ -2004,6 +2004,29 @@ async function pickPanelTunnel(account) {
  */
 function setcfReadySafe() { return cfReady(); }
 
+/** 面板入口方式：隧道 or 直连（顺带给出隧道连接器数量，>1 说明可能回源到别的机器） */
+export async function panelMode() {
+  const tid = setting("panel_tunnel_id");
+  const host = setting("panel_tunnel_host");
+  let connections = null;
+  if (tid && cfReady()) {
+    try {
+      const conns = (await cf(`/accounts/${cfAccount()}/cfd_tunnel/${tid}/connections`)) || [];
+      connections = conns.length;
+    } catch { connections = null; }
+  }
+  let running = false;
+  try { running = !!connectorStatus().running; } catch { /* ignore */ }
+  return {
+    mode: tid ? "tunnel" : "direct",
+    host: host || "",
+    tunnelId: tid || "",
+    tunnelName: setting("panel_tunnel_name") || "",
+    connections,
+    connectorRunning: running,
+  };
+}
+
 /** 连接器自检：二进制能不能跑、token 有没有、最近日志 */
 export async function connectorDiagnose() {
   const { resolveCloudflared, connectorStatus } = await import("./connector.js");
@@ -2116,6 +2139,7 @@ export async function exposePanelViaTunnel(req, body = {}) {
   const token = await tunnelToken(account, tun.id);
   setting("panel_tunnel_id", tun.id);
   setting("panel_tunnel_host", host);
+  setting("panel_tunnel_name", String(tun.name || ""));
   let startErr = "";
   if (token) {
     try { await startConnector(token); } catch (e) { startErr = e.message; }
@@ -3153,6 +3177,9 @@ export async function api(req, res, url, body) {
   }
   if (url.pathname === "/api/connector/diagnose" && method === "GET") {
     return await connectorDiagnose();
+  }
+  if (url.pathname === "/api/panel/mode" && method === "GET") {
+    return await panelMode();
   }
   if (url.pathname === "/api/panel/diagnose" && method === "GET") {
     return await panelDiagnose(req);

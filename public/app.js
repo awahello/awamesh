@@ -2241,6 +2241,7 @@ async function viewSettings(main) {
   const ha = await api("/api/standby").catch(() => null);
   const p2d = await api("/api/p2p/direct").catch(() => ({ enabled: false }));
   const ptOpts = await api("/api/panel/tunnel/options").catch(() => ({ tunnels: [], current: "" }));
+  const pmode = await api("/api/panel/mode").catch(() => null);
   main.innerHTML = `
     <div class="head"><div><h1>设置</h1><div class="sub">只读信息 + 少量可改项</div></div></div>
     <div class="grid c2e">
@@ -2262,6 +2263,16 @@ async function viewSettings(main) {
 
       <div class="card">
         <div class="card-h"><b>对外地址</b><span>部署命令里用的地址</span></div>
+        <div class="rows" style="margin-bottom:10px">
+          <div class="row" style="grid-template-columns:90px 1fr"><span class="dim">面板入口</span><span class="cell">
+            ${pmode && pmode.mode === "tunnel"
+              ? `<span class="tag ${pmode.connectorRunning ? "ok" : "warn"}">隧道</span>
+                 <span class="mono">${esc(pmode.tunnelName || pmode.tunnelId.slice(0, 8))}</span>
+                 <span class="dim" style="font-size:11px">· ${pmode.connections === null ? "连接器数未知" : pmode.connections + " 个连接器"}${pmode.connectorRunning ? "" : " · 本机未运行"}</span>
+                 ${pmode.connections > 1 ? `<span class="tag warn" style="margin-left:6px">多连接器：可能回源到其它机器</span>` : ""}`
+              : `<span class="tag">直连</span> <span class="dim" style="font-size:11px">A 记录 / NPM，主控挂掉需手动改 DNS</span>`}
+          </span></div>
+        </div>
         <p class="dim" style="font-size:11px;margin:0 0 8px">
           走 Cloudflare / Nginx 反代时，控制台看到的 Host 不带端口，但生成的部署命令必须用你真正能访问的地址。
           留空 = 按请求自动推导；建议填成你的域名。
