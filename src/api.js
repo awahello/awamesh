@@ -155,6 +155,10 @@ export function healthChecks(devices, req) {
 
   const epHost = String(setting("wg_endpoint") || "").replace(/^\[/, "").split(":")[0];
   const epIsIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(epHost);
+  add("routing", "自动选路",
+    "ok",
+    `直连 ${setting("p2p_direct") !== "0" ? "开" : "关"} · 就近 hub ${setting("autoHub") !== "0" ? "开" : "关"} · 失败自动回落控制台`);
+
   add("endpoint", "Endpoint 域名化",
     !epHost ? "warn" : (epIsIp ? "bad" : "ok"),
     !epHost ? "还没设置 Endpoint"
@@ -389,12 +393,13 @@ export async function peersForNode(nodeToken, hostHeader) {
   // 多个 /32 对端并存时，内核会按最具体的路由选 peer，很容易出现「某几台通、某几台不通」，
   // 收敛成一个对端后行为完全确定。
   const serverPubOnly = await consolePublicKey();
-  if (serverPubOnly && !String(self.roles || "").includes("hub")) {
+  // 只有「没绑 hub」的普通节点才收敛成单控制台对端；绑了 hub 的要保留 hub 对端
+  if (serverPubOnly && !String(self.roles || "").includes("hub") && !hubDev) {
     const routes = db.prepare("SELECT routes FROM devices WHERE revoked_at IS NULL AND IFNULL(routes,'') != ''").all()
       .flatMap(r => splitRoutes(r.routes));
     const allowed = [cfg.meshCidr || "10.88.0.0/24", ...new Set(routes)].join(",");
     const directPeers = [];
-    if (setting("p2p_direct") === "1") {
+    if (setting("p2p_direct") !== "0") {   // 默认开启：能直连就直连
       let health = {};
       try { health = JSON.parse(self.peer_health || "{}"); } catch { /* ignore */ }
       for (const r of rows) {
@@ -527,10 +532,16 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
         }
       }
 
-      const autoHub = setting("autoHub") === "1";   // 默认关：自动切 hub 风险高，需手动开启
+      const autoHub = setting("autoHub") !== "0";   // 默认开启：就近接入
+      let switchMap = {};
+      try { switchMap = JSON.parse(setting("hub_switch_at") || "{}"); } catch { /* ignore */ }
+      const lastSwitch = Number(switchMap[self.id] || 0);
       const consoleRtt = Number(map.console || 0) || 9999;
-      if (autoHub && bestHub && bestHub.rtt < consoleRtt * 0.7 && self.hub_id !== bestHub.id) {
+      if (autoHub && bestHub && bestHub.rtt < consoleRtt * 0.7 && self.hub_id !== bestHub.id
+          && (now() - lastSwitch > 600)) {
         db.prepare("UPDATE devices SET hub_id = ? WHERE id = ?").run(bestHub.id, self.id);
+        switchMap[self.id] = now();
+        setting("hub_switch_at", JSON.stringify(switchMap).slice(0, 4000));
         addEvent("device", `${self.name} 自动接入更快的 hub（${bestHub.rtt}ms vs 控制台 ${consoleRtt}ms）`, self.id);
       }
     } catch { /* ignore */ }
@@ -2950,7 +2961,7 @@ export async function api(req, res, url, body) {
     return await prepareStandbyDns();
   }
   if (url.pathname === "/api/p2p/direct" && method === "GET") {
-    return { enabled: setting("p2p_direct") === "1" };
+    return { enabled: setting("p2p_direct") !== "0" };
   }
   if (url.pathname === "/api/p2p/direct" && method === "POST") {
     const on = !!body?.enabled;
