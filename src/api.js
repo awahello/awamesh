@@ -293,6 +293,13 @@ export async function joinPeer(body) {
 
 /** 控制台自身的 WireGuard endpoint（节点把别的节点当"经控制台"时会用它） */
 function hubEp(hostHeader) {
+  // 顺序很重要：设置里明确写了 Endpoint（域名）就用它。
+  // 之前先看 profile、再退回请求头 Host，节点用 IP 访问面板时会被下回 IP。
+  const configured = String(setting("wg_endpoint") || "").trim();
+  if (configured) {
+    const port = process.env.AWA_WG_PORT || setting("wg_port") || 51820;
+    return configured.includes(":") ? configured : `${configured}:${port}`;
+  }
   try {
     const bk = backend();
     const pf = bk.profile ? (bk.profile() || {}) : {};
