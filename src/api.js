@@ -1999,7 +1999,7 @@ async function pickPanelTunnel(account) {
  * 好处：接管时不用切 DNS——隧道 token 存在库里，备机起来后自动接同一条隧道，
  * Cloudflare 会把请求分给活着的那个连接器。
  */
-export async function exposePanelViaTunnel(req) {
+export async function exposePanelViaTunnel(req, body = {}) {
   if (!cfReady()) throw new Error("先配 Cloudflare Token 与 Account ID");
   const host = String(req?.headers?.host || "").split(":")[0];
   if (!host || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) throw new Error("请用域名访问面板后再操作");
@@ -2007,7 +2007,18 @@ export async function exposePanelViaTunnel(req) {
   if (!zone) throw new Error(`${host} 不在已托管的 Cloudflare zone 里`);
 
   const account = cfAccount();
-  const tun = await pickPanelTunnel(account);
+  let tun = null;
+  if (body?.tunnelId) {
+    const list = (await cf(`/accounts/${account}/cfd_tunnel?is_deleted=false&per_page=50`).catch(() => [])) || [];
+    tun = list.find(t => t.id === body.tunnelId && !t.deleted_at) || null;
+    if (!tun) throw new Error("选中的隧道不存在或已删除");
+    // 复用它人的隧道会把 127.0.0.1 回源到那台机器，必须提醒
+    const conns = (await cf(`/accounts/${account}/cfd_tunnel/${tun.id}/connections`).catch(() => [])) || [];
+    if (conns.length > 0) {
+      addEvent("settings", `注意：隧道 ${tun.name} 已有 ${conns.length} 个连接器，面板可能回源到别的机器`);
+    }
+  }
+  tun = tun || await pickPanelTunnel(account);
   await publishIngress(account, tun.id, host, `http://127.0.0.1:${cfg.port}`);
 
   // DNS 改成指向隧道的 CNAME（橙云，由 CF 回源到隧道）
@@ -3031,7 +3042,19 @@ export async function api(req, res, url, body) {
     return { ok: true };
   }
   if (url.pathname === "/api/panel/tunnel" && method === "POST") {
-    return await exposePanelViaTunnel(req);
+    return await exposePanelViaTunnel(req, body || {});
+  }
+  if (url.pathname === "/api/panel/tunnel/options" && method === "GET") {
+    if (!cfReady()) return { tunnels: [], current: setting("panel_tunnel_id") || "" };
+    const account = cfAccount();
+    const list = (await cf(`/accounts/${account}/cfd_tunnel?is_deleted=false&per_page=50`).catch(() => [])) || [];
+    const out = [];
+    for (const t of list) {
+      if (t.deleted_at) continue;
+      const conns = (await cf(`/accounts/${account}/cfd_tunnel/${t.id}/connections`).catch(() => [])) || [];
+      out.push({ id: t.id, name: t.name, connections: conns.length });
+    }
+    return { tunnels: out, current: setting("panel_tunnel_id") || "", dedicated: "awamesh-panel" };
   }
   if (url.pathname === "/api/auto/setup" && method === "POST") {
     return await autoSetup(req);

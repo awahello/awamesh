@@ -2240,6 +2240,7 @@ async function viewSettings(main) {
   const upd = await api("/api/update/check").catch(() => null);
   const ha = await api("/api/standby").catch(() => null);
   const p2d = await api("/api/p2p/direct").catch(() => ({ enabled: false }));
+  const ptOpts = await api("/api/panel/tunnel/options").catch(() => ({ tunnels: [], current: "" }));
   main.innerHTML = `
     <div class="head"><div><h1>设置</h1><div class="sub">只读信息 + 少量可改项</div></div></div>
     <div class="grid c2e">
@@ -2269,6 +2270,10 @@ async function viewSettings(main) {
         <div style="display:flex;gap:8px">
           <button class="btn primary" id="savePublicUrl">保存</button>
           <button class="btn" id="testPublicUrl">测一下</button>
+          <select id="panelTunnelSel" style="padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
+            <option value="">awamesh-panel（专属，推荐）</option>
+            ${(ptOpts.tunnels || []).map(t => `<option value="${esc(t.id)}" ${ptOpts.current === t.id ? "selected" : ""}>${esc(t.name)}（${t.connections} 个连接器）</option>`).join("")}
+          </select>
           <button class="btn" id="panelTunnel">把面板也走隧道</button>
           ${S.panelTunnelId ? `<button class="btn" id="panelTunnelReset">清除隧道配置</button>` : ""}
         </div>
@@ -2773,7 +2778,8 @@ async function viewSettings(main) {
     if (!confirm("把面板域名改成 Cloudflare 隧道？\n\n会替换该域名的 DNS 记录（原来是 A 记录指向 NPM）。\n之后接管备机时域名不用切，隧道会自动接上。")) return;
     pt.disabled = true;
     try {
-      const r = await api("/api/panel/tunnel", { method: "POST", body: "{}" });
+      const sel = main.querySelector("#panelTunnelSel");
+      const r = await api("/api/panel/tunnel", { method: "POST", body: JSON.stringify({ tunnelId: sel ? sel.value : "" }) });
       toast(`已走隧道：${r.host} → ${r.tunnelName || String(r.tunnelId).slice(0, 8)}（复用已有隧道，连接器已启动）`);
       renderView();
     } catch (e) { toast(e.message, true); }
