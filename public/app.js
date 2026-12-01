@@ -2257,45 +2257,6 @@ async function viewSettings(main) {
         <div id="publicUrlOut"></div>
       </div>
 
-      <div class="card">
-        <div class="card-h"><b>主备接管（B 方案）</b><span>${ha && ha.enabled ? "已配置" : "未配置"}</span></div>
-        <p class="dim" style="font-size:11px;margin:0 0 8px">
-          在另一台服务器上执行下面这条命令，它会装一套同样的控制台并常驻热备：
-          每分钟同步一次数据；本机不可用时自动把域名切到备机；本机恢复后先把备机数据推回来再切回。
-          <b>前提</b>：WireGuard 的 Endpoint 必须是域名（如 <span class="mono">mesh.example.com</span>），且 DNS 为灰云。
-          ${location.protocol === "https:" ? "" : `<br><b style="color:var(--warn)">当前面板是 http：生成的命令里会包含同步密钥与 Cloudflare Token，请先上 HTTPS 再操作。</b>`}
-          <br>Endpoint 当前：<span class="mono">${esc((ha && ha.endpoint && ha.endpoint.host) || "未设置")}</span>
-          ${ha && ha.endpoint && ha.endpoint.isIp ? `<span class="tag warn" style="margin-left:6px">是 IP，切换后节点不会跟随</span>` : `<span class="tag ok" style="margin-left:6px">域名</span>`}
-          <button class="btn sm" id="haDns" style="margin-left:8px">检查并修复 DNS</button>
-        </p>
-        <div id="haBox">
-          ${ha && ha.enabled ? `<div class="rows" style="margin-bottom:10px">
-             <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">备机地址</span><span class="mono">${esc((ha.standby && ha.standby.ip) || "还没上报")}</span></div>
-             <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">最后心跳</span><span class="mono">${ha.standby && ha.standby.last ? fmtTime(ha.standby.last) : "—"}</span></div>
-             ${ha.standby && ha.standby.node ? `<div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">同时是节点</span><span class="mono">${esc(ha.standby.node.name)} · ${esc(ha.standby.node.meshIp)} · ${esc(ha.standby.node.roles)}</span></div>` : ""}
-             <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">备机状态</span><span class="mono">${ha.standby && ha.standby.ok ? '<span class="tag ok">容器正常</span>' : '<span class="tag warn">容器未就绪 · 不会接管</span>'}</span></div>
-             <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">跟随切换的域名</span><span class="mono">${esc((ha.names || []).join(", ") || "未设置")}</span></div>
-             <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">Cloudflare</span><span class="mono">${ha.cfReady ? "已配置" : "未配置（备机无法切 DNS）"}</span></div>
-           </div>` : ""}
-          ${ha && ha.isStandby && ha.active
-            ? (ha.neverFailback
-              ? `<div class="dim" style="font-size:11px;margin:8px 0 6px">已转正：本机现在是主控，不再需要「永不回切」。</div>`
-              : `<label class="dim" style="font-size:11px;display:flex;align-items:center;gap:6px;margin:8px 0 6px">
-                   <input type="checkbox" id="haNever"> 永不回切（转正后本机永久成为主控，主控恢复也不交还）
-                 </label>`)
-            : ""}
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn primary" id="autoSetup">一键自动配置</button>
-            ${ha && ha.canIssue === false
-              ? `<span class="dim" style="font-size:11px;line-height:2">备机不能生成下一台：先让它接管并勾选「永不回切」转正</span>`
-              : `<button class="btn" id="haCmd">生成备机安装命令</button>`}
-            ${ha && ha.standby && ha.standby.node && !String(ha.standby.node.roles || "").includes("relay") ? `<button class="btn" id="haRelay">把备机设为中继</button>` : ""}
-            ${ha && ha.enabled ? `<button class="btn danger" id="haForget">移除备机</button>` : ""}
-            ${ha && ha.enabled && ha.canIssue !== false ? `<button class="btn danger" id="haRotate">重置备机凭据</button>` : ""}
-          </div>
-        </div>
-        <div id="haOut"></div>
-      </div>
 
       <div class="card">
         <div class="card-h"><b>动态公网 IP（DDNS）</b><span>${ha && ha.ddns && ha.ddns.enabled ? "已开启" : "未开启"}</span></div>
