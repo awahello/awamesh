@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { spawn, execFileSync } from "node:child_process";
 
-const runner = { proc: null, lines: [], since: 0, bin: "", token: "", manualStop: false, restarts: 0 };
+const runner = { proc: null, lines: [], since: 0, bin: "", token: "", manualStop: false, restarts: 0, lastError: "" };
 
 function push(line) {
   runner.lines.push(line);
@@ -35,8 +35,16 @@ export async function startConnector(token) {
   if (runner.proc) return { running: true, reused: true };
   if (!runner.token) return { running: false, error: "没有 token" };
   token = runner.token;
-  const { bin, version } = await resolveCloudflared();
+  let bin = "", version = "";
+  try {
+    ({ bin, version } = await resolveCloudflared());
+  } catch (e) {
+    runner.lastError = e.message;
+    push("[bin] 找不到可用的 cloudflared：" + e.message);
+    throw e;
+  }
   runner.bin = bin;
+  runner.lastError = "";
   push(`[bin] ${bin} · ${version}`);
   const p = spawn(bin, ["tunnel", "--no-autoupdate", "run", "--token", token], {
     stdio: ["ignore", "pipe", "pipe"],
@@ -58,7 +66,7 @@ export async function startConnector(token) {
       setTimeout(() => { if (!runner.manualStop && !runner.proc) startConnector().catch((e) => push("[supervisor] 重启失败：" + e.message)); }, delay).unref?.();
     }
   });
-  p.on("error", (e) => { push("[error] " + e.message); runner.proc = null; });
+  p.on("error", (e) => { runner.lastError = e.message; push("[error] " + e.message); runner.proc = null; });
   return { running: true, bin, version };
 }
 
@@ -79,6 +87,7 @@ export function connectorStatus() {
     since: runner.since || null,
     bin: runner.bin || "",
     connected: tail.some(l => /Registered tunnel connection/i.test(l)),
+    lastError: runner.lastError || "",
     restarts: runner.restarts,
     lines: tail,
   };

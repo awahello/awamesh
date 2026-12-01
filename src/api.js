@@ -1999,11 +1999,30 @@ async function pickPanelTunnel(account) {
  * 好处：接管时不用切 DNS——隧道 token 存在库里，备机起来后自动接同一条隧道，
  * Cloudflare 会把请求分给活着的那个连接器。
  */
+function setcfReadySafe() { return cfReady(); }
+
+/** 连接器自检：二进制能不能跑、token 有没有、最近日志 */
+export async function connectorDiagnose() {
+  const { resolveCloudflared, connectorStatus } = await import("./connector.js");
+  const out = { status: connectorStatus(), bin: "", version: "", error: "" };
+  try {
+    const r = await resolveCloudflared();
+    out.bin = r.bin;
+    out.version = r.version;
+  } catch (e) {
+    out.error = e.message;
+  }
+  return out;
+}
+
 /** 面板入口诊断：DNS → 隧道 → 连接器，三层逐层看，指出断在哪 */
 export async function panelDiagnose(req) {
   const host = String(req?.headers?.host || "").split(":")[0];
   const out = { host, dns: null, tunnel: null, local: null, hints: [] };
-  try { out.local = connectorStatus(); } catch { out.local = { running: false }; }
+  try {
+    const st = connectorStatus();
+    out.local = { running: !!st.running, since: st.since || 0, lines: (st.lines || []).slice(-6) };
+  } catch { out.local = { running: false, lines: [] }; }
 
   if (cfReady()) {
     try {
@@ -2018,8 +2037,14 @@ export async function panelDiagnose(req) {
     if (tid) {
       try {
         const conns = (await cf(`/accounts/${cfAccount()}/cfd_tunnel/${tid}/connections`)) || [];
-        out.tunnel = { id: tid, host: setting("panel_tunnel_host") || "", connections: conns.length };
-      } catch { out.tunnel = { id: tid, host: setting("panel_tunnel_host") || "", connections: -1 }; }
+        const cfgT = await cf(`/accounts/${cfAccount()}/cfd_tunnel/${tid}/configurations`).catch(() => null);
+        const entry = (cfgT?.config?.ingress || []).find(r => r.hostname === host);
+        out.tunnel = {
+          id: tid, host: setting("panel_tunnel_host") || "",
+          connections: conns.length,
+          service: entry ? String(entry.service || "") : "",
+        };
+      } catch { out.tunnel = { id: tid, host: setting("panel_tunnel_host") || "", connections: -1, service: "" }; }
     }
   }
 
@@ -2028,6 +2053,12 @@ export async function panelDiagnose(req) {
   }
   if (out.dns && out.dns.type === "A" && !out.local?.running) {
     out.hints.push("域名走 A 记录（NPM/直连），主控挂掉后需要手动改 DNS 或改用隧道");
+  }
+  if (out.tunnel && out.tunnel.service && !/^(https?|tcp|ssh|rdp):\/\//i.test(out.tunnel.service)) {
+    out.hints.push(`隧道路由后端是「${out.tunnel.service}」，不是合法地址 → 点「修复路由」改成 http://127.0.0.1:${cfg.port}`);
+  }
+  if (out.local && out.local.running === false) {
+    out.hints.push("本地 cloudflared 未运行：点「启动连接器」；若仍失败，看下面的日志（常见是容器下载 cloudflared 被墙）");
   }
   if (out.tunnel && out.tunnel.connections > 1) {
     out.hints.push(`这条隧道有 ${out.tunnel.connections} 个连接器，可能回源到别的机器（例如备机）`);
@@ -2079,13 +2110,18 @@ export async function exposePanelViaTunnel(req, body = {}) {
   const token = await tunnelToken(account, tun.id);
   setting("panel_tunnel_id", tun.id);
   setting("panel_tunnel_host", host);
-  if (token) startConnector(token).catch(() => {});
-  addEvent("settings", `面板已改走隧道：${host} → ${tun.id}`);
+  let startErr = "";
+  if (token) {
+    try { await startConnector(token); } catch (e) { startErr = e.message; }
+  } else {
+    startErr = "取不到隧道 token（Token 权限不足）";
+  }
+  addEvent("settings", `面板已改走隧道：${host} → ${tun.id}${startErr ? "（连接器启动失败：" + startErr + "）" : ""}`);
   const cfg2 = await cf(`/accounts/${account}/cfd_tunnel/${tun.id}/configurations`).catch(() => null);
   const otherHosts = ((cfg2?.config?.ingress || []).map(r => r.hostname).filter(Boolean)).filter(h => h !== host);
   return {
     ok: true, host, tunnelId: tun.id, tunnelName: tun.name,
-    otherHosts, connector: connectorStatus(),
+    otherHosts, connector: connectorStatus(), connectorError: startErr,
   };
 }
 
@@ -3073,6 +3109,17 @@ export async function api(req, res, url, body) {
     addEvent("settings", on ? "已开启自动直连（失败自动回落控制台）" : "已关闭自动直连");
     return { ok: true, enabled: on };
   }
+  if (url.pathname === "/api/panel/tunnel/repair" && method === "POST") {
+    if (!setcfReadySafe()) throw new Error("先配 Cloudflare");
+    const host = setting("panel_tunnel_host") || String(req.headers.host || "").split(":")[0];
+    const tid = setting("panel_tunnel_id");
+    if (!tid) throw new Error("还没绑定隧道");
+    await publishIngress(cfAccount(), tid, host, `http://127.0.0.1:${cfg.port}`);
+    const token = await tunnelToken(cfAccount(), tid);
+    if (token) startConnector(token).catch(() => {});
+    addEvent("settings", `已修复面板路由：${host} → http://127.0.0.1:${cfg.port}`);
+    return { ok: true, host, service: `http://127.0.0.1:${cfg.port}`, connector: connectorStatus() };
+  }
   if (url.pathname === "/api/panel/tunnel/start" && method === "POST") {
     if (!setting("panel_tunnel_id")) throw new Error("还没绑定隧道，先点「把面板也走隧道」");
     const token = await tunnelToken(cfAccount(), setting("panel_tunnel_id"));
@@ -3097,6 +3144,9 @@ export async function api(req, res, url, body) {
   }
   if (url.pathname === "/api/panel/tunnel" && method === "POST") {
     return await exposePanelViaTunnel(req, body || {});
+  }
+  if (url.pathname === "/api/connector/diagnose" && method === "GET") {
+    return await connectorDiagnose();
   }
   if (url.pathname === "/api/panel/diagnose" && method === "GET") {
     return await panelDiagnose(req);

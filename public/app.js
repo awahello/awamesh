@@ -2276,6 +2276,7 @@ async function viewSettings(main) {
           </select>
           <button class="btn" id="panelTunnel">把面板也走隧道</button>
           <button class="btn" id="panelDiag">诊断面板入口</button>
+          <button class="btn" id="connDiag">检测 cloudflared</button>
           ${S.panelTunnelId ? `<button class="btn" id="panelTunnelReset">清除隧道配置</button>` : ""}
         </div>
         <div id="publicUrlOut"></div>
@@ -2767,6 +2768,14 @@ async function viewSettings(main) {
     } catch (e) { toast(e.message, true); }
   };
 
+  const cd = main.querySelector("#connDiag");
+  if (cd) cd.onclick = async () => {
+    try {
+      const r = await api("/api/connector/diagnose");
+      toast(r.error ? `cloudflared 不可用：${r.error}` : `cloudflared ${r.version} · ${r.bin}${r.status.running ? " · 运行中" : " · 未运行"}`, !!r.error);
+    } catch (e) { toast(e.message, true); }
+  };
+
   const pd = main.querySelector("#panelDiag");
   if (pd) pd.onclick = async () => {
     pd.disabled = true;
@@ -2780,6 +2789,7 @@ async function viewSettings(main) {
           <div class="row" style="grid-template-columns:110px 1fr"><span class="dim">本地连接器</span><span class="mono">${r.local && r.local.running ? "运行中" : "未运行"}</span></div>
         </div>
         ${(r.hints || []).map(h => `<div style="margin-top:6px;color:var(--warn);font-size:12px">• ${esc(h)}</div>`).join("")}
+        ${r.local && r.local.lines && r.local.lines.length ? `<div class="code" style="margin-top:8px;max-height:140px;overflow:auto;font-size:11px">${esc(r.local.lines.slice(-6).join("\n"))}</div>` : ""}
         <div style="display:flex;gap:8px;margin-top:8px">
           ${r.tunnel ? `<button class="btn" id="pdStart">启动连接器</button>` : ""}
           ${r.tunnel ? `<button class="btn" id="pdReset">清除隧道配置</button>` : ""}
@@ -2812,7 +2822,8 @@ async function viewSettings(main) {
     try {
       const sel = main.querySelector("#panelTunnelSel");
       const r = await api("/api/panel/tunnel", { method: "POST", body: JSON.stringify({ tunnelId: sel ? sel.value : "" }) });
-      toast(`已走隧道：${r.host} → ${r.tunnelName || String(r.tunnelId).slice(0, 8)}（连接器已启动）`);
+      if (r.connectorError) toast(`已写路由，但连接器启动失败：${r.connectorError}`, true);
+      else toast(`已走隧道：${r.host} → ${r.tunnelName || String(r.tunnelId).slice(0, 8)}（连接器已启动）`);
       if (r.otherHosts && r.otherHosts.length) {
         setTimeout(() => toast(`注意：该隧道还有 ${r.otherHosts.join(", ")}，它们的后端如果在别的机器上，可能打不开`, true), 1200);
       }
