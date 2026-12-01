@@ -2273,6 +2273,7 @@ async function viewSettings(main) {
           ${ha && ha.enabled ? `<div class="rows" style="margin-bottom:10px">
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">备机地址</span><span class="mono">${esc((ha.standby && ha.standby.ip) || "还没上报")}</span></div>
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">最后心跳</span><span class="mono">${ha.standby && ha.standby.last ? fmtTime(ha.standby.last) : "—"}</span></div>
+             <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">备机状态</span><span class="mono">${ha.standby && ha.standby.ok ? '<span class="tag ok">容器正常</span>' : '<span class="tag warn">容器未就绪 · 不会接管</span>'}</span></div>
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">跟随切换的域名</span><span class="mono">${esc((ha.names || []).join(", ") || "未设置")}</span></div>
              <div class="row" style="grid-template-columns:1fr 1.4fr"><span class="dim">Cloudflare</span><span class="mono">${ha.cfReady ? "已配置" : "未配置（备机无法切 DNS）"}</span></div>
            </div>` : ""}

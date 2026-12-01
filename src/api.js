@@ -2033,7 +2033,10 @@ export async function standbyScript(req) {
   L.push('  if docker ps --format "{{.Names}}" 2>/dev/null | grep -q "^awamesh$"; then');
   L.push('    echo "这台机器已经在跑 awamesh（很可能就是主控）。备机必须换一台机器安装。" >&2');
   L.push("  else");
-  L.push('    echo "51820/udp 已被占用：ss -lunp | grep 51820 查看占用者，释放后再装。" >&2');
+  L.push('    echo "51820/udp 已被占用。当前 WireGuard 监听端口：" >&2');
+  L.push('    wg show all listen-port 2>/dev/null || true');
+  L.push('    echo "如果是本机节点接口 awa0 占用：wg set awa0 listen-port 51821，并写进 /etc/config/network 或 wg conf 后重试。" >&2');
+  L.push('    echo "否则换一台机器做备机。" >&2');
   L.push("  fi");
   L.push("  exit 1");
   L.push("fi");
@@ -2116,6 +2119,14 @@ export async function standbyScript(req) {
   L.push("");
   L.push('cd "$DIR" || exit 0');
   L.push("docker compose up -d >/dev/null 2>&1 || true");
+  L.push("LOCAL_OK=0");
+  L.push('for i in 1 2 3 4 5 6 7 8 9 10; do');
+  L.push('  if curl -fsS --max-time 2 http://127.0.0.1:18443/api/health >/dev/null 2>&1; then LOCAL_OK=1; break; fi');
+  L.push("  sleep 2");
+  L.push("done");
+  L.push('if [ "$LOCAL_OK" != "1" ]; then');
+  L.push('  log "本机容器未就绪（端口冲突或镜像问题），本轮不上报、不接管"');
+  L.push("fi");
   L.push('ME=$(me_ip || true)');
   L.push('FIRST=$(echo "$NAMES" | cut -d, -f1)');
   L.push('DNS_OK=0; [ -n "$CFTOKEN" ] && [ -n "$A_IP" ] && [ -n "$NAMES" ] && DNS_OK=1');
@@ -2123,7 +2134,7 @@ export async function standbyScript(req) {
   L.push("");
   L.push("if up; then");
   L.push('  echo 0 > "$MISS"');
-  L.push('  if [ -n "$ME" ]; then curl -sS --max-time 5 -X POST "$PANEL/api/standby/beat?token=$TOKEN" -H "Content-Type: application/json" --data "{\\"ip\\":\\"$ME\\"}" >/dev/null 2>&1 || true; fi');
+  L.push('  if [ -n "$ME" ] && [ "$LOCAL_OK" = "1" ]; then curl -sS --max-time 5 -X POST "$PANEL/api/standby/beat?token=$TOKEN" -H "Content-Type: application/json" --data "{\\"ip\\":\\"$ME\\",\\"ok\\":true}" >/dev/null 2>&1 || true; fi');
   L.push('  CUR=""; [ "$DNS_OK" = 1 ] && CUR=$(dns_get "$FIRST")');
   L.push('  if [ "$DNS_OK" = 1 ] && [ -n "$ME" ] && [ "$CUR" = "$ME" ]; then');
   L.push("    # 我正在接管：不能先拉主控数据，否则会覆盖接管期间产生的新数据");
@@ -2148,7 +2159,7 @@ export async function standbyScript(req) {
   L.push('  M=$(( $(cat "$MISS" 2>/dev/null || echo 0) + 1 )); echo "$M" > "$MISS"');
   L.push('  if [ "$M" -ge 3 ]; then');
   L.push('    CUR=""; [ "$DNS_OK" = 1 ] && CUR=$(dns_get "$FIRST")');
-  L.push('    if [ "$DNS_OK" = 1 ] && [ -n "$ME" ] && [ "$CUR" != "$ME" ]; then');
+  L.push('    if [ "$DNS_OK" = 1 ] && [ -n "$ME" ] && [ "$CUR" != "$ME" ] && [ "$LOCAL_OK" = "1" ]; then');
   L.push('      log "主控不可用，接管：DNS -> $ME"');
   L.push('      flip "$ME" || true');
   L.push('      touch "$DIR/data/standby-active" 2>/dev/null || true');
@@ -2230,6 +2241,7 @@ export async function standbyApi(p, req, url, body) {
   if (p === "/api/standby/beat" && req.method === "POST") {
     setting("standby_ip", String(body?.ip || ""));
     setting("standby_last", String(now()));
+    setting("standby_ok", body?.ok === true ? "1" : "0");
     return { ok: true };
   }
   throw Object.assign(new Error("未知的备用接口"), { status: 404 });
@@ -2244,6 +2256,7 @@ export function standbyStatus(req) {
     standby: {
       ip: setting("standby_ip") || "",
       last: Number(setting("standby_last") || 0) || null,
+      ok: setting("standby_ok") === "1",
     },
     names: standbyNames(String(req?.headers?.host || "")),
     cfReady: cfReady(),

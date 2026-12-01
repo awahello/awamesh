@@ -258,6 +258,7 @@ try {
 
   const ha = await req("/api/standby");
   ok("主备状态接口可用", ha.status === 200 && typeof ha.body.enabled === "boolean", ha.text.slice(0, 120));
+  ok("主备状态带备机健康位", ha.body.standby && typeof ha.body.standby.ok === "boolean", ha.text.slice(0, 120));
 
   const haCmd = await req("/api/standby/command", { method: "POST", body: "{}" });
   ok("能生成备机安装命令", haCmd.status === 200 && /\/standby\.sh\?key=/.test(haCmd.body.command || ""), haCmd.text.slice(0, 160));
