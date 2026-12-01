@@ -1401,13 +1401,13 @@ export async function reconcileTunnelBackends() {
   return { ok: true, fixed, want };
 }
 
-/** 把「设备自己的内网 IP」换成它的 mesh IP —— 服务跑在节点本机上，走 mesh 地址最直接 */
+/**
+ * 源站地址不再自动改写。
+ * 之前会把「设备自己的内网 IP」换成 mesh IP，但很多服务只监听 LAN 地址
+ * （OpenWrt 上的 8000 就是），换成 mesh IP 后直接超时，表现为“主备一直用备源”。
+ * 现在保留用户填的地址，只在需要时给提示，不动配置。
+ */
 export function normalizeTarget(host) {
-  const devs = db.prepare("SELECT id, name, mesh_ip, lan_ip FROM devices WHERE revoked_at IS NULL").all();
-  for (const d of devs) {
-    const ips = String(d.lan_ip || "").split(",").map(x => x.trim()).filter(Boolean);
-    if (ips.includes(host) && d.mesh_ip) return { host: d.mesh_ip, note: `${host} 是 ${d.name} 本机内网地址，已改用 ${d.mesh_ip}` };
-  }
   return { host, note: "" };
 }
 
