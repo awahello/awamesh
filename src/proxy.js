@@ -102,6 +102,11 @@ function proxyOnce(req, res, target, body, opts = {}) {
       // 应用（Emlog 等）按 Host 决定用桌面版还是手机版模板：
       // 这里用"应用认的域名"去取，返回的 HTML 再把域名换回访问域名
       headers.host = opts.upstreamHost;
+    } else if (keepHost && req.headers.host) {
+      // 保留域名，但去掉非标准端口：应用按 Host 精确匹配时，`eee.akkdiy.cn:18080` 会被判成未知站点 → 404
+      const raw = String(req.headers.host);
+      const m = /^(\[[^\]]+\]|[^:]+)(:\d+)?$/.exec(raw);
+      headers.host = m ? m[1] : raw;
     } else if (!keepHost && req.headers.host) headers.host = `${u.hostname}${u.port ? ":" + u.port : ""}`;
     headers["x-forwarded-host"] = req.headers.host || "";
     headers["x-forwarded-proto"] = req.headers["x-forwarded-proto"] || "http";
