@@ -70,11 +70,14 @@ a { color: var(--info); text-decoration: none; }
   height: 100vh;
 }
 
-.brand { display: flex; align-items: center; gap: 8px; margin: 0 4px 18px; }
+.brand { display: flex; align-items: center; gap: 8px; margin: 0 4px 18px; min-width: 0; }
 .brand svg { width: 20px; height: 20px; }
 .brand b { font-weight: 500; font-size: 14px; letter-spacing: -0.2px; }
 .role-tag {
-  margin-left: auto; font-size: 10px; padding: 1px 6px; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 auto; align-self: center;
+  margin-left: auto; height: 18px; line-height: 1; white-space: nowrap;
+  font-size: 10px; padding: 0 6px; border-radius: 5px;
   border: 1px solid var(--line-strong); color: var(--text-3);
 }
 .role-tag.main { border-color: var(--ok); color: var(--ok); }

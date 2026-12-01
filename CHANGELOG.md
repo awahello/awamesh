@@ -2,6 +2,13 @@
 
 本项目遵循语义化版本；`0.x` 阶段内部结构可能调整，升级前请备份 `data/`。
 
+## 0.49.23
+- 修复：面板隧道改为**专属隧道** `awamesh-panel`，不再复用节点/备机上的隧道（复用会把 127.0.0.1:18443
+  回源到那台机器，导致打开的是备机面板）
+- 「清除隧道配置」会同时把面板 hostname 的 ingress 从隧道里摘掉
+- 备机心跳上报版本；与主控不一致时自动 `pull + up` 对齐，体检里也会显示版本
+- 角色标识区分「主控 / 备控 / 已接管 / 主控·已转正」，并加固样式（旧安装未带 AWA_STANDBY 也能识别为备控）
+
 ## 0.49.22
 - 全项目体检：为热路径补索引（devices.node_token / last_seen、events.created_at、wg_peers.public_key、
   sites.hostname、tunnels.hostname），节点每分钟的 state 查询与概览事件查询不再全表扫

@@ -8,7 +8,7 @@ import { startConnector, stopConnector, connectorStatus } from "./connector.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cfg, log } from "./config.js";
-import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding, standbyApi, standbyScript, ddnsRun, standbyKeyOk } from "./api.js";
+import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, ensureForwarding, standbyApi, standbyScript, ddnsRun, standbyKeyOk, isStandbyInstance } from "./api.js";
 import { pruneSamples } from "./db.js";
 import { startProxy, probeSites } from "./proxy.js";
 import { seedIfEmpty, pruneEvents, addEvent, demoHeartbeat, clearDemo } from "./db.js";
@@ -390,8 +390,8 @@ const server = http.createServer(async (req, res) => {
         authed: authed(req),
         version: cfg.version,
         backend: backend().name,
-        role: process.env.AWA_STANDBY === "1" ? "standby" : "primary",
-        standbyActive: process.env.AWA_STANDBY === "1" && (() => {
+        role: isStandbyInstance() ? "standby" : "primary",
+        standbyActive: isStandbyInstance() && (() => {
           try { return fs.existsSync(`${cfg.dataDir}/standby-active`); } catch { return false; }
         })(),
         neverFailback: setting("standby_never_failback") === "1",
@@ -756,7 +756,7 @@ ensureAdminCredential();
 // 面板已发布到隧道时：重启/接管后自动接上同一条隧道。
 // 关键：备机在「未接管」时绝不能连面板隧道 —— 否则用户会写进备机，
 // 而备机每分钟被主控 bundle 覆盖，等于写入丢失。
-if (setting("panel_tunnel_id") && setting("demoted") !== "1" && (process.env.AWA_STANDBY !== "1" || fs.existsSync(`${cfg.dataDir}/standby-active`))) {
+if (setting("panel_tunnel_id") && setting("demoted") !== "1" && (!isStandbyInstance() || fs.existsSync(`${cfg.dataDir}/standby-active`))) {
   (async () => {
     try {
       const { cfEnabled, cfAccount, tunnelToken } = await import("./cloudflare.js");

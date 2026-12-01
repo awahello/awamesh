@@ -132,7 +132,7 @@ function render() {
             ? `<span class="role-tag main">主控</span>`
             : (S.standbyActive
               ? `<span class="role-tag ${S.neverFailback ? "main" : "on"}">${S.neverFailback ? "主控·已转正" : "已接管"}</span>`
-              : `<span class="role-tag">备机</span>`)}
+              : `<span class="role-tag">备控</span>`)}
         </div>
         ${navHtml()}
         <div class="side-foot">v${esc(S.version)} · ${esc(S.backend)}${S.backend === "mock" ? `<br><span style="color:var(--warn)">演示数据</span>` : ""}<br><a href="#" data-act="logout">退出登录</a><div class="copy">© <a href="https://www.akkdiy.cn" target="_blank" rel="noopener noreferrer">www.akkdiy.cn</a></div></div>
@@ -154,7 +154,7 @@ function renderLogin() {
             ? `<span class="role-tag main">主控</span>`
             : (S.standbyActive
               ? `<span class="role-tag ${S.neverFailback ? "main" : "on"}">${S.neverFailback ? "主控·已转正" : "已接管"}</span>`
-              : `<span class="role-tag">备机</span>`)}
+              : `<span class="role-tag">备控</span>`)}
         </div>
         <p class="hint">自托管组网控制台 · 请输入后台口令</p>
         <input id="secret" placeholder="后台口令" autofocus>

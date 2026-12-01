@@ -135,9 +135,12 @@ export function healthChecks(devices, req) {
   const sbIp = setting("standby_ip");
   const sbLast = Number(setting("standby_last") || 0);
   const sbFresh = sbLast && (now() - sbLast < 300);
+  const sbVer = setting("standby_ver") || "";
   add("standby", "备机",
-    sbIp ? (sbFresh ? "ok" : "warn") : "warn",
-    sbIp ? `${sbIp}，心跳 ${Math.max(0, Math.round((now() - sbLast) / 60))} 分钟前` : "未配置（可选，用于自动接管）");
+    sbIp ? (sbFresh ? (sbVer && sbVer !== cfg.version ? "warn" : "ok") : "warn") : "warn",
+    sbIp
+      ? `${sbIp}，心跳 ${Math.max(0, Math.round((now() - sbLast) / 60))} 分钟前${sbVer ? ` · v${sbVer}${sbVer !== cfg.version ? "（与本机不一致，待自动同步）" : ""}` : ""}`
+      : "未配置（可选，用于自动接管）");
 
   const dd = ddnsStatus();
   add("ddns", "动态 IP（DDNS）",
@@ -1974,17 +1977,19 @@ export function importBundle(bundle, mode = "replace") {
   return { ok: true, mode: replace ? "replace" : "merge", counts };
 }
 
-/** 面板隧道优先复用已有的：保存过的 > 名字含 awamesh > 账号里任意一条 > 才新建 */
+/**
+ * 面板必须用**专属隧道**（awamesh-panel）：
+ * 复用它人/节点上的隧道会把 127.0.0.1:18443 回源到那台机器（例如备机），
+ * 结果面板打开的是备机实例 —— 数据会被覆盖，绝对不能复用。
+ */
 async function pickPanelTunnel(account) {
   const list = (await cf(`/accounts/${account}/cfd_tunnel?is_deleted=false&per_page=50`).catch(() => [])) || [];
-  const live = list.filter(t => !t.deleted_at);
+  const live = list.filter(t => !t.deleted_at && t.name === "awamesh-panel");
   const saved = setting("panel_tunnel_id");
   if (saved) {
     const hit = live.find(t => t.id === saved);
     if (hit) return hit;
   }
-  const named = live.find(t => /awamesh/i.test(String(t.name || "")));
-  if (named) return named;
   if (live.length) return live[0];
   return ensureTunnel(account, "awamesh-panel");
 }
@@ -2029,6 +2034,11 @@ export async function exposePanelViaTunnel(req) {
 /* ---------------- 主备高可用（B 方案）：备机热备 + 自动接管/回切 ---------------- */
 
 const shq = (v) => `'${String(v ?? "").replace(/'/g, "'\\''")}'`;
+
+/** 是否备机实例：新装脚本有 AWA_STANDBY=1，旧脚本只有 AWA_STANDBY_TOKEN */
+export function isStandbyInstance() {
+  return process.env.AWA_STANDBY === "1" || !!(process.env.AWA_STANDBY_TOKEN || "");
+}
 
 export function standbyToken(rotate = false) {
   if (rotate) setting("standby_token", "");
@@ -2099,7 +2109,7 @@ async function currentDnsIp(name) {
  */
 /** 只有「主控」或「已接管且永不回切」的实例，才允许生成下一台备机的安装命令 */
 function canIssueStandby() {
-  if (process.env.AWA_STANDBY !== "1") return true;                 // 主控
+  if (!isStandbyInstance()) return true;                            // 主控
   const active = fs.existsSync(`${cfg.dataDir}/standby-active`);    // 正在接管
   return active && setting("standby_never_failback") === "1";       // 已转正
 }
@@ -2287,7 +2297,10 @@ export async function standbyScript(req) {
   L.push("");
   L.push("if up; then");
   L.push('  echo 0 > "$MISS"');
-  L.push('  if [ -n "$ME" ] && [ "$LOCAL_OK" = "1" ]; then curl -sS --max-time 5 -X POST "$PANEL/api/standby/beat?token=$TOKEN" -H "Content-Type: application/json" --data "{\\"ip\\":\\"$ME\\",\\"ok\\":true}" >/dev/null 2>&1 || true; fi');
+  L.push('  if [ -n "$ME" ] && [ "$LOCAL_OK" = "1" ]; then');
+  L.push('    LVER=$(curl -fsS --max-time 3 http://127.0.0.1:18443/api/health 2>/dev/null | sed -n \'s/.*"version":"\\([^"]*\\)".*/\\1/p\' | head -1)');
+  L.push('    curl -sS --max-time 5 -X POST "$PANEL/api/standby/beat?token=$TOKEN" -H "Content-Type: application/json" --data "{\\"ip\\":\\"$ME\\",\\"ok\\":true,\\"ver\\":\\"$LVER\\"}" >/dev/null 2>&1 || true');
+  L.push("  fi");
   L.push('  CUR=""; [ "$DNS_OK" = 1 ] && CUR=$(dns_get "$FIRST")');
   L.push('  if [ "$DNS_OK" = 1 ] && [ -n "$ME" ] && [ "$CUR" = "$ME" ]; then');
   L.push("    # 我正在接管：不能先拉主控数据，否则会覆盖接管期间产生的新数据");
@@ -2303,6 +2316,14 @@ export async function standbyScript(req) {
   L.push("    fi");
   L.push("  else");
   L.push('    rm -f "$HIT"');
+  L.push("    # 版本对齐：主控升级后备机自动跟到同一版本（未接管时做，不影响服务）");
+  L.push('    PVER=$(curl -fsS --max-time 5 "$PANEL/api/health" 2>/dev/null | sed -n \'s/.*"version":"\\([^"]*\\)".*/\\1/p\' | head -1)');
+  L.push('    LVER=$(curl -fsS --max-time 3 http://127.0.0.1:18443/api/health 2>/dev/null | sed -n \'s/.*"version":"\\([^"]*\\)".*/\\1/p\' | head -1)');
+  L.push('    if [ -n "$PVER" ] && [ -n "$LVER" ] && [ "$PVER" != "$LVER" ]; then');
+  L.push('      log "版本不一致（主控 $PVER / 本机 $LVER），拉取新镜像"');
+  L.push('      docker compose pull -q >/dev/null 2>&1 || true');
+  L.push('      docker compose up -d >/dev/null 2>&1 || true');
+  L.push("    fi");
   L.push("    # 备机状态：拉主控数据覆盖本机（本机不产生新数据）");
   L.push('    if curl -fsS --max-time 15 "$PANEL/api/standby/bundle?token=$TOKEN" -o /tmp/awa.bundle.json 2>/dev/null; then');
   L.push('      curl -fsS --max-time 20 -X POST "http://127.0.0.1:18443/api/standby/apply?token=$TOKEN" -H "Content-Type: application/json" --data-binary @/tmp/awa.bundle.json >/dev/null 2>&1 || true');
@@ -2398,7 +2419,7 @@ export async function standbyApi(p, req, url, body) {
     const action = String(body?.action || url.searchParams.get("action") || "");
     const { startConnector, stopConnector } = await import("./connector.js");
     if (action === "start") {
-      if (process.env.AWA_STANDBY === "1" && !fs.existsSync(`${cfg.dataDir}/standby-active`)) {
+      if (isStandbyInstance() && !fs.existsSync(`${cfg.dataDir}/standby-active`)) {
         return { ok: false, reason: "本机是未接管的备机，不连面板隧道" };
       }
       const token = await tunnelToken(cfAccount(), setting("panel_tunnel_id"));
@@ -2424,11 +2445,12 @@ export async function standbyApi(p, req, url, body) {
   if (p === "/api/standby/agent" && req.method === "GET") {
     return {
       neverFailback: setting("standby_never_failback") === "1",
-      isStandby: process.env.AWA_STANDBY === "1",
+      isStandby: isStandbyInstance(),
     };
   }
   if (p === "/api/standby/beat" && req.method === "POST") {
     setting("standby_ip", String(body?.ip || ""));
+    if (body?.ver) setting("standby_ver", String(body.ver));
     setting("standby_last", String(now()));
     setting("standby_ok", body?.ok === true ? "1" : "0");
     return { ok: true };
@@ -2452,6 +2474,7 @@ export function standbyStatus(req) {
         ip,
         last: Number(setting("standby_last") || 0) || null,
         ok: setting("standby_ok") === "1",
+        ver: setting("standby_ver") || "",
         node: node ? { id: node.id, name: node.name, meshIp: node.mesh_ip, roles: String(node.roles || "") } : null,
       };
     })(),
@@ -2459,9 +2482,9 @@ export function standbyStatus(req) {
     cfReady: cfReady(),
     neverFailback: setting("standby_never_failback") === "1",
     demoted: setting("demoted") === "1",
-    isStandby: process.env.AWA_STANDBY === "1",
+    isStandby: isStandbyInstance(),
     // 接管中：守护脚本切换 DNS 到本机时会落这个标记，切回时删除
-    active: process.env.AWA_STANDBY === "1" && fs.existsSync(`${cfg.dataDir}/standby-active`),
+    active: isStandbyInstance() && fs.existsSync(`${cfg.dataDir}/standby-active`),
     canIssue: canIssueStandby(),
     endpoint: (() => {
       const host = String(setting("wg_endpoint") || "").replace(/^\[/, "").split(":")[0];
@@ -2613,7 +2636,7 @@ export async function ddnsRun(namesOverride = "") {
   if (!ip) return { ok: false, reason: "取不到公网 IPv4" };
 
   // 备机（常驻热备）不参与 DDNS：否则它会把记录改成自己的 IP，主备互相打架
-  if (process.env.AWA_STANDBY === "1") {
+  if (isStandbyInstance()) {
     return { ok: true, skipped: true, reason: "备机模式：由主控或接管脚本负责 DNS", ip };
   }
 
@@ -2993,6 +3016,11 @@ export async function api(req, res, url, body) {
     return { ok: true, enabled: on };
   }
   if (url.pathname === "/api/panel/tunnel/reset" && method === "POST") {
+    try {
+      const tid = setting("panel_tunnel_id");
+      const host = setting("panel_tunnel_host");
+      if (tid && host && cfReady()) await removeIngress(cfAccount(), tid, host);
+    } catch { /* 隧道已删就忽略 */ }
     setting("panel_tunnel_id", "");
     setting("panel_tunnel_host", "");
     try {
