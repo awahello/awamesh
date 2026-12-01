@@ -1764,6 +1764,12 @@ async function viewSites(main) {
             ${(s0.targets || []).map((t, i) => `
               <div style="display:flex;align-items:center;gap:8px">
                 <span class="tag ${i === 0 ? "ok" : ""}" style="min-width:44px;justify-content:center">${i === 0 ? "主" : "备" + i}</span>
+                ${(() => {
+                  const h = (s0.health || [])[i];
+                  const cls = h === true ? "ok" : h === false ? "bad" : "off";
+                  const tip = h === true ? "上次探测可连通" : h === false ? "上次探测连不上 → 主备模式会跳到下一个源站" : "还没探测（点「自测」）";
+                  return `<span class="dot ${cls}" title="${tip}"></span>`;
+                })()}
                 <input class="mono stEdit" data-sid="${esc(s0.id)}" data-i="${i}" value="${esc(t)}" style="flex:1;font-size:11.5px;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--text)">
                 <button class="btn sm" data-up="${esc(s0.id)}" data-i="${i}" ${i === 0 ? "disabled" : ""}>▲</button>
                 <button class="btn sm" data-down="${esc(s0.id)}" data-i="${i}" ${i === (s0.targets || []).length - 1 ? "disabled" : ""}>▼</button>

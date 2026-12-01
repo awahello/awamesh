@@ -50,6 +50,11 @@ export function listSites() {
   return db.prepare("SELECT * FROM sites ORDER BY created_at DESC").all().map(s => ({
     ...s,
     targets: parseTargets(s.targets),
+    // 每个源站最近一次探测结果：true 通 / false 不通 / null 还没探过
+    health: parseTargets(s.targets).map(t => {
+      const v = state.health.get(`${s.id}|${t}`);
+      return v === undefined ? null : v;
+    }),
   }));
 }
 
