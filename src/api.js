@@ -160,6 +160,15 @@ export function healthChecks(devices, req) {
     !epHost ? "还没设置 Endpoint"
       : (epIsIp ? `现在是 IP（${epHost}）：主备切换后节点不会跟随，会断` : `使用域名 ${epHost}：切换后节点自动重连`));
 
+  let conn = null;
+  try { conn = connectorStatus(); } catch { /* ignore */ }
+  const panelHost = setting("panel_tunnel_host") || "";
+  add("panel", "面板入口",
+    panelHost ? (conn && conn.running ? "ok" : "warn") : "warn",
+    panelHost
+      ? (conn && conn.running ? `隧道 ${panelHost} · 连接器运行中` : `隧道 ${panelHost} · 连接器未运行`)
+      : "未配置隧道（走 NPM / 直连端口）");
+
   add("cf", "Cloudflare", cfReady() ? "ok" : "warn",
     cfReady() ? "Token 可用" : "未配置（DNS / 隧道 / 清缓存不可用）");
 
@@ -2217,6 +2226,7 @@ export async function standbyScript(req) {
   L.push('      curl -fsS --max-time 15 "http://127.0.0.1:18443/api/standby/bundle?token=$TOKEN" -o /tmp/awa.back.json 2>/dev/null && curl -fsS --max-time 20 -X POST "$PANEL/api/standby/apply?token=$TOKEN" -H "Content-Type: application/json" --data-binary @/tmp/awa.back.json >/dev/null 2>&1 || true');
   L.push('      [ -n "$A_IP" ] && flip "$A_IP" || true');
   L.push('      rm -f "$DIR/data/standby-active" 2>/dev/null || true');
+  L.push('      curl -sS --max-time 5 -X POST "http://127.0.0.1:18443/api/panel/tunnel/agent?token=$TOKEN" -H "Content-Type: application/json" --data "{\\"action\\":\\"stop\\"}" >/dev/null 2>&1 || true');
   L.push('      echo 0 > "$HIT"');
   L.push("    fi");
   L.push("  else");
@@ -2235,6 +2245,7 @@ export async function standbyScript(req) {
   L.push('      log "主控不可用，接管：DNS -> $ME"');
   L.push('      flip "$ME" || true');
   L.push('      touch "$DIR/data/standby-active" 2>/dev/null || true');
+  L.push('      curl -sS --max-time 5 -X POST "http://127.0.0.1:18443/api/panel/tunnel/agent?token=$TOKEN" -H "Content-Type: application/json" --data "{\\"action\\":\\"start\\"}" >/dev/null 2>&1 || true');
   L.push("    fi");
   L.push("  fi");
   L.push("fi");
@@ -2308,6 +2319,24 @@ export async function standbyApi(p, req, url, body) {
     // 每分钟同步一次，成功不必刷事件；只在真正换了密钥时记一笔
     if (keyChanged) addEvent("settings", "备机已同步主控配置（含 WG 服务端密钥）");
     return { ok: true, ...r };
+  }
+  if (p === "/api/panel/tunnel/agent" && req.method === "POST") {
+    const action = String(body?.action || url.searchParams.get("action") || "");
+    const { startConnector, stopConnector } = await import("./connector.js");
+    if (action === "start") {
+      if (process.env.AWA_STANDBY === "1" && !fs.existsSync(`${cfg.dataDir}/standby-active`)) {
+        return { ok: false, reason: "本机是未接管的备机，不连面板隧道" };
+      }
+      const token = await tunnelToken(cfAccount(), setting("panel_tunnel_id"));
+      if (!token) return { ok: false, reason: "没有隧道 token" };
+      await startConnector(token);
+      return { ok: true, action, connector: connectorStatus() };
+    }
+    if (action === "stop") {
+      await stopConnector();
+      return { ok: true, action };
+    }
+    throw Object.assign(new Error("action 只能是 start / stop"), { status: 400 });
   }
   if (p === "/api/standby/agent" && req.method === "GET") {
     return {

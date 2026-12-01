@@ -715,7 +715,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 备机互调用 token 认证，不走登录态（主控挂掉时也要能被备机拉/推）
-    if (/^\/api\/standby\/(bundle|apply|beat)$/.test(p)) {
+    if (/^\/api\/(standby\/(bundle|apply|beat)|panel\/tunnel\/agent)$/.test(p)) {
       const body = req.method === "POST" ? await readBody(req) : null;
       return json(res, 200, await standbyApi(p, req, url, body));
     }
@@ -751,8 +751,10 @@ if (cfg.backend === "mock") {
 }
 ensureAdminCredential();
 
-// 面板已发布到隧道时：重启/接管后自动接上同一条隧道（备机导入数据后无需人工干预）
-if (setting("panel_tunnel_id")) {
+// 面板已发布到隧道时：重启/接管后自动接上同一条隧道。
+// 关键：备机在「未接管」时绝不能连面板隧道 —— 否则用户会写进备机，
+// 而备机每分钟被主控 bundle 覆盖，等于写入丢失。
+if (setting("panel_tunnel_id") && (process.env.AWA_STANDBY !== "1" || fs.existsSync(`${cfg.dataDir}/standby-active`))) {
   (async () => {
     try {
       const { cfEnabled, cfAccount, tunnelToken } = await import("./cloudflare.js");
