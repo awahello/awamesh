@@ -689,7 +689,7 @@ const server = http.createServer(async (req, res) => {
         body = await standbyScript(req);
       } catch (e) {
         // 让 `curl | sh` 得到一条注释而不是一堆 JSON 语法错误
-        res.writeHead(400, { "Content-Type": "text/x-shellscript; charset=utf-8", "Cache-Control": "no-store" });
+        res.writeHead(200, { "Content-Type": "text/x-shellscript; charset=utf-8", "Cache-Control": "no-store" });
         return res.end(`# ${String(e.message || "无法生成备机脚本").replace(/\n/g, " ")}\necho "备机脚本未生成：${String(e.message || "").replace(/"/g, "")}" >&2\nexit 1\n`);
       }
       res.writeHead(200, { "Content-Type": "text/x-shellscript; charset=utf-8", "Cache-Control": "no-store" });

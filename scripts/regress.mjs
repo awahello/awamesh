@@ -263,6 +263,7 @@ try {
     ok("脚本用引号 heredoc（运行期变量不被提前展开）", sh.includes("<<'AGENT'") && sh.includes(". /opt/awamesh-standby/agent.env"));
     ok("切 DNS 时强制灰云", /proxied/.test(sh) && /proxied[^\n]*false/.test(sh));
     ok("备机标记为 standby（不参与 DDNS）", /AWA_STANDBY=1/.test(sh));
+    ok("DNS 切换支持跨 zone 识别", /dns_zone\(\)/.test(sh));
     ok("回切前会查询永不回切开关", /api\/standby\/agent\?token=\$TOKEN/.test(sh));
   } else {
     ok("备机脚本可下载", false);

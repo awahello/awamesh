@@ -1942,17 +1942,28 @@ export async function standbyScript(req) {
   L.push("log() { echo \"$(date) $*\" >> /var/log/awa-standby.log 2>/dev/null || true; }");
   L.push('up() { curl -fsS --max-time 5 "$PANEL/api/health" >/dev/null 2>&1; }');
   L.push("me_ip() { curl -4 -fsS --max-time 8 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 8 https://ifconfig.me/ip 2>/dev/null; }");
+  L.push("dns_zone() {");
+  L.push('  # 不写死 zone：按名字逐级尝试（a.b.com → b.com；a.b.co.uk → b.co.uk → co.uk）');
+  L.push('  for Z in $(echo "$1" | cut -d. -f2-) $(echo "$1" | cut -d. -f3-); do');
+  L.push('    [ -n "$Z" ] || continue');
+  L.push('    R=$(curl -sS --max-time 10 "https://api.cloudflare.com/client/v4/zones?name=$Z" -H "Authorization: Bearer $CFTOKEN")');
+  L.push('    ZID=$(printf \'%s\' "$R" | sed -n \'s/.*"id":"\\([a-f0-9]\\{32\\}\\)".*/\\1/p\' | head -1)');
+  L.push('    [ -n "$ZID" ] && { echo "$ZID"; return 0; }');
+  L.push('  done');
+  L.push("  return 1");
+  L.push("}");
   L.push("dns_get() {");
-  L.push('  curl -sS --max-time 10 "https://api.cloudflare.com/client/v4/zones/$ZONE/dns_records?name=$1" \\');
-  L.push('    -H "Authorization: Bearer $CFTOKEN" | sed -n \'s/.*"content":"\\([^"]*\\)".*/\\1/p\' | head -1');
+  L.push('  N="$1"; ZID=$(dns_zone "$N") || return 0');
+  L.push('  curl -sS --max-time 10 "https://api.cloudflare.com/client/v4/zones/$ZID/dns_records?name=$N" -H "Authorization: Bearer $CFTOKEN" | sed -n \'s/.*"content":"\\([^"]*\\)".*/\\1/p\' | head -1');
   L.push("}");
   L.push("dns_set() {");
-  L.push('  R=$(curl -sS --max-time 10 "https://api.cloudflare.com/client/v4/zones/$ZONE/dns_records?name=$1" -H "Authorization: Bearer $CFTOKEN")');
+  L.push('  N="$1"; IP="$2"; ZID=$(dns_zone "$N") || { log "找不到 $N 的 zone"; return 1; }');
+  L.push('  R=$(curl -sS --max-time 10 "https://api.cloudflare.com/client/v4/zones/$ZID/dns_records?name=$N" -H "Authorization: Bearer $CFTOKEN")');
   L.push('  ID=$(printf \'%s\' "$R" | sed -n \'s/.*"id":"\\([a-f0-9]\\{32\\}\\)".*/\\1/p\' | head -1)');
-  L.push('  [ -n "$ID" ] || { log "找不到 $1 的记录"; return 1; }');
-  L.push('  curl -sS --max-time 10 -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZONE/dns_records/$ID" \\');
+  L.push('  [ -n "$ID" ] || { log "找不到 $N 的记录"; return 1; }');
+  L.push('  curl -sS --max-time 10 -X PATCH "https://api.cloudflare.com/client/v4/zones/$ZID/dns_records/$ID" \\');
   L.push('    -H "Authorization: Bearer $CFTOKEN" -H "Content-Type: application/json" \\');
-  L.push('    --data "{\\"content\\":\\"$2\\",\\"ttl\\":60,\\"proxied\\":false}" >/dev/null && log "DNS $1 -> $2"');
+  L.push('    --data "{\\"content\\":\\"$IP\\",\\"ttl\\":60,\\"proxied\\":false}" >/dev/null && log "DNS $N -> $IP"');
   L.push("}");
   L.push("flip() { echo \"$NAMES\" | tr ',' '\\n' | while read -r n; do [ -n \"$n\" ] && dns_set \"$n\" \"$1\" || true; done; }");
   L.push("");
@@ -1960,7 +1971,7 @@ export async function standbyScript(req) {
   L.push("docker compose up -d >/dev/null 2>&1 || true");
   L.push('ME=$(me_ip || true)');
   L.push('FIRST=$(echo "$NAMES" | cut -d, -f1)');
-  L.push('DNS_OK=0; [ -n "$ZONE" ] && [ -n "$CFTOKEN" ] && [ -n "$A_IP" ] && DNS_OK=1');
+  L.push('DNS_OK=0; [ -n "$CFTOKEN" ] && [ -n "$A_IP" ] && [ -n "$NAMES" ] && DNS_OK=1');
   L.push('if [ "$DNS_OK" != 1 ]; then log "未配置 Cloudflare 或缺少原地址：只同步数据，不切 DNS"; fi');
   L.push("");
   L.push("if up; then");
@@ -2153,6 +2164,16 @@ export async function autoSetup(req) {
   if (!ip) throw new Error("取不到本机公网 IPv4（检查出网）");
   const r1 = await ensureGreyA(epHost, ip);
   steps.push(`${epHost} A 记录 ${r1.action === "unchanged" ? "已就绪" : r1.action}（灰云 / ${ip} / TTL 60）`);
+
+  // 改了 Endpoint 就意味着节点要按域名重连：先确认本机能不能解析到这条记录
+  let resolved = "";
+  try {
+    const dns = await import("node:dns");
+    resolved = await dns.promises.lookup(epHost).then(x => x.address).catch(() => "");
+  } catch { /* ignore */ }
+  if (resolved && resolved !== ip) {
+    steps.push(`提醒：本机解析 ${epHost} → ${resolved}，与公网 ${ip} 不一致（DNS 可能还在传播）`);
+  }
 
   if (!setting("public_url")) {
     setting("public_url", `https://${host}`);
