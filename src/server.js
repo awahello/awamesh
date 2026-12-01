@@ -799,14 +799,24 @@ async function wgBoot() {
     // 端口避让：AWA_WG_PORT 是显式指定，尊重；否则从 wg_port/51820 起找空闲的
     let port = Number(process.env.AWA_WG_PORT || setting("wg_port") || 51820);
     if (!process.env.AWA_WG_PORT) {
-      const free = await wg.pickPort(port);
-      if (free !== port) {
-        log(`[wg] UDP ${port} 已被占用，改用 ${free}（不会顶掉已有服务）`);
-        port = free;
-        setting("wg_port", port);
-      } else {
-        setting("wg_port", port);
+      // 容器重建时旧进程可能还没释放端口：先等它退出，别急着换端口。
+      // 换端口会让节点（Endpoint 写死 :51820）全部连不上，表现为逐步掉线。
+      let free = await wg.pickPort(port);
+      for (let i = 0; i < 30 && free !== port; i++) {
+        await new Promise(r => setTimeout(r, 1000));
+        free = await wg.pickPort(port);
       }
+      if (free !== port) {
+        log(`[wg] 警告：UDP ${port} 持续被占用，改用 ${free}；同步把 Endpoint 改成 :${free}，节点会在下一轮配置里跟上`);
+        const ep = String(setting("wg_endpoint") || "");
+        if (ep) {
+          const hostPart = ep.replace(/^\[/, "").replace(/\]:\d+$/, "").replace(/:\d+$/, "");
+          setting("wg_endpoint", `${hostPart}:${free}`);
+          log(`[wg] Endpoint 已改为 ${hostPart}:${free}`);
+        }
+        port = free;
+      }
+      setting("wg_port", port);
     }
     const bits = Number((setting("wg_subnet") || cfg.meshCidr).split("/")[1]) || 24;
     await wg.ensure(serverIp, Number(setting("wg_mtu") || cfg.mtu), port, bits);
