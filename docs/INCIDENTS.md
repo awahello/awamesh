@@ -408,6 +408,43 @@ Cloudflare 后台 → 该域名 → Caching → Purge Everything，然后强刷�
 **规则**：**源站列表只能放真正要发布的服务**；同机其它端口不要当备用源站填进来。
 
 
+### 16.17 非标准端口入口（`:18080`）CSS 全丢 + 图片 `ERR_BLOCKED_BY_ORB`
+
+**现象**：`http://eee.akkdiy.cn:18080` 打开是「裸奔页」——版式塌成左栏、侧栏图表全停在 `Loading...`，
+Network 里几张图红字 `net::ERR_BLOCKED_BY_ORB`。同一个站用 80/443 访问完全正常。
+
+**根因（两段叠加）**
+
+1. 0.49.52 转发时把 Host 里的端口去掉了（`eee.akkdiy.cn:18080` → `eee.akkdiy.cn`），
+   应用（Typecho / WordPress / Emlog）据此生成的**绝对地址全是不带端口的裸域名**。
+2. 浏览器在 `:18080` 下解析 `http://eee.akkdiy.cn/usr/...css` 会退回 **:80**，
+   而 :80 通常是 Nginx Proxy Manager 的 Default Site → 静态文件 **502**、HTML 被 **ORB** 拦。
+   于是 `handsome.min.css` 进不来 → 整页无样式；`url(//host/x.webp)` 拿到 HTML → 被 ORB 丢弃。
+
+**定位口径（别再靠猜）**
+
+```sh
+# ① 页面里到底有多少不带端口的绝对地址（大于 0 就是这个问题）
+curl -s -H 'Host: eee.akkdiy.cn' http://127.0.0.1:18080/ | grep -oE 'https?://eee\.akkdiy\.cn(:\d+)?' | sort | uniq -c
+# ② 裸域名在 :80 上是什么
+curl -s -o /dev/null -w '%{http_code} %{content_type}\n' -H 'Host: eee.akkdiy.cn' http://HOST/usr/themes/xxx/assets/css/x.css
+# ③ 同样路径在 :18080 上是不是好的（好 → 说明后端没问题，是端口丢了）
+curl -s -o /dev/null -w '%{http_code} %{content_type}\n' -H 'Host: eee.akkdiy.cn' http://127.0.0.1:18080/usr/themes/xxx/assets/css/x.css
+```
+
+**修复（0.49.57）**：`proxyOnce` 的 HTML 改写里加「端口补全」——
+客户端 Host 带非标准端口时，把 `http(s)://裸域名` 和协议相对的 `//裸域名` 补回真实端口；
+`Location` 头同步补。只在端口非 80/443 时生效，已带端口的不双写，外站域名不碰。
+
+**规则（以后不许再犯）**
+
+- **去掉 Host 端口 ≠ 改写完成**：只要动了 `headers.host`，就必须同时补回响应体里的绝对地址，两者是一对。
+- 新增/修改任何反代改写逻辑，先问一句：**这个站被非标准端口访问时会怎样**。
+- 看到 `ERR_BLOCKED_BY_ORB` 先查「资源是不是打到了别的端口/别的站」，别去查 CORS。
+
+**回归**：`非标准端口入口：绝对地址补回端口 / 协议相对地址补回端口 / 不双写端口`（起 echo 源站走真反代，不只看源码）
+
+
 
 ## 五、CI / 构建
 
