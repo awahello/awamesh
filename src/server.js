@@ -319,9 +319,15 @@ function serveStatic(res, urlPath) {
   if (!file.startsWith(PUBLIC)) { res.writeHead(403).end("forbidden"); return; }
   fs.readFile(file, (err, buf) => {
     if (err) { res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }).end("not found"); return; }
+    // 入口页里的 ?v=0.49.56 是写死的，浏览器会一直用缓存里的老 app.js：
+    // 镜像和后端都换了，前端还是旧的 —— 表现为「网页上没有一键升级按钮」，
+    // 还以为是后端没修。这里统一改写成真实版本号，版本一动浏览器就重新拉。
+    if (path.basename(file) === "index.html") {
+      buf = Buffer.from(String(buf).replace(/\?v=[0-9A-Za-z._-]+/g, "?v=" + cfg.version), "utf8");
+    }
     res.writeHead(200, {
       "Content-Type": MIME[path.extname(file)] || "application/octet-stream",
-      "Cache-Control": "no-cache",
+      "Cache-Control": path.basename(file) === "index.html" ? "no-store" : "no-cache",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "same-origin",
     });

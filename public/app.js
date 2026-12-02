@@ -993,7 +993,7 @@ async function viewRelays(main) {
           const copyCmd = async () => {
             if (!on.command) { toast("命令为空，先点「一键接入」重新生成", true); return; }
             const ok = await copyToClipboard(on.command);
-            toast(ok ? "接入命令已复制，去那台机器以 root 执行" : "复制失败，请手动选中命令", !ok);
+            toast(ok ? "接入命令已复制，去那台机器以 root 执行" : "复制失败：点一下命令框会全选，按 Ctrl+C", !ok);
           };
           mask.querySelectorAll('[data-act="copycmd"],[data-act="copycmd2"]').forEach(x => { x.onclick = copyCmd; });
           return;
@@ -2711,7 +2711,7 @@ async function viewSettings(main) {
   }
   main.querySelector("#copyJoin").onclick = async () => {
     try { await navigator.clipboard.writeText(`curl -fsSL '${location.origin}/dp/<设备凭据>' | sh -s -- --iface awa0`); toast("已复制；真实命令在设备列表点「一键部署」生成"); }
-    catch { toast("复制失败，请手动选择", true); }
+    catch { toast("复制失败：点一下代码块会全选，按 Ctrl+C", true); }
   };
   main.querySelector("#goDevices").onclick = () => { S.view = "devices"; render(); };
   main.querySelector("#goRelays").onclick = () => { S.view = "relays"; render(); };
@@ -2769,13 +2769,13 @@ async function viewSettings(main) {
   main.querySelector("#copyUpgrade").onclick = async () => {
     const cmd = "curl -fsSL -o /tmp/awamesh-upgrade.sh https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh && sh /tmp/awamesh-upgrade.sh";
     try { await navigator.clipboard.writeText(cmd); toast("已复制，在服务器上执行即可"); }
-    catch { toast("复制失败，请手动选择", true); }
+    catch { toast("复制失败：点一下代码块会全选，按 Ctrl+C", true); }
   };
 
   const copyAgent = main.querySelector("#copyAgent");
   if (copyAgent) copyAgent.onclick = async () => {
     try { await navigator.clipboard.writeText(upg.agentCmd || ""); toast("已复制，在服务器上以 root 执行一次"); }
-    catch { toast("复制失败，请手动选择", true); }
+    catch { toast("复制失败：点一下代码块会全选，按 Ctrl+C", true); }
   };
 
   const doUp = main.querySelector("#doUpgrade");
@@ -2968,7 +2968,7 @@ async function viewSettings(main) {
         <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="haCopy">复制命令</button></div>`;
       out.querySelector("#haCopy").onclick = async () => {
         try { await navigator.clipboard.writeText(r.command); toast("已复制，去备机执行"); }
-        catch { toast("复制失败，手动选中上面的命令", true); }
+        catch { toast("复制失败：点一下命令框会全选，按 Ctrl+C", true); }
       };
     } catch (e) { toast(e.message, true); }
   };
@@ -3054,19 +3054,32 @@ async function viewSettings(main) {
 
 /* 复制：面板常被 http://host:18080 这类非安全上下文访问，那时 navigator.clipboard 是 undefined，
    直接调会抛错 → 退回 textarea + execCommand，保证「复制」按钮在哪都能用 */
+/** 把某个元素里的文本整体选中（http 下没有 clipboard API 时的救命兜底） */
+function selectNodeText(el) {
+  try {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    const s = window.getSelection();
+    s.removeAllRanges();
+    s.addRange(r);
+    return String(s).length > 0;
+  } catch { return false; }
+}
+
 async function copyToClipboard(text) {
   try {
-    if (navigator.clipboard && window.isSecureContext) {
+    if (navigator.clipboard) {
       await navigator.clipboard.writeText(text);
       return true;
     }
-  } catch { /* 落到下面的兜底 */ }
+  } catch { /* 非 https / 没授权，落到下面的兜底 */ }
   try {
     const ta = document.createElement("textarea");
     ta.value = text;
     ta.setAttribute("readonly", "");
-    ta.style.cssText = "position:fixed;top:-1000px;left:-1000px;opacity:0";
+    ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0";
     document.body.appendChild(ta);
+    ta.focus();
     ta.select();
     ta.setSelectionRange(0, text.length);
     const ok = document.execCommand("copy");
@@ -3074,6 +3087,15 @@ async function copyToClipboard(text) {
     return ok;
   } catch { return false; }
 }
+
+// 复制按钮实在不行时，点一下代码块就全选 —— 用户自己 Ctrl+C 也走得通。
+// 面板常见部署是 http://IP:18443，navigator.clipboard 在这种页面直接不可用。
+document.addEventListener("click", (e) => {
+  const el = e.target.closest(".code");
+  if (!el || el.dataset.noSelect === "1") return;
+  if (String(window.getSelection()).length > 0) return;   // 用户已经在手动选，别抢
+  if (selectNodeText(el)) toast("已全选，按 Ctrl+C 复制");
+});
 
 function showCode(title, code, hint) {
   const mask = document.createElement("div");
@@ -3095,7 +3117,7 @@ function showCode(title, code, hint) {
   mask.querySelector('[data-act="close"]').onclick = close;
   mask.querySelector('[data-act="copy"]').onclick = async () => {
     const ok = await copyToClipboard(code);
-    toast(ok ? "已复制" : "复制失败，请手动选择", !ok);
+    toast(ok ? "已复制" : "复制失败：点一下代码块会全选，按 Ctrl+C", !ok);
   };
 }
 
@@ -3448,7 +3470,7 @@ async function openDeploy(dev) {
       <div id="winBox"></div>`;
     mask.querySelector('[data-act="copy"]').onclick = async () => {
       try { await navigator.clipboard.writeText(r.command); toast("已复制"); }
-      catch { toast("复制失败，请手动选择", true); }
+      catch { toast("复制失败：点一下代码块会全选，按 Ctrl+C", true); }
     };
     const winCmd = "irm '" + location.origin + "/dp/" + r.token + "/windows' | iex";
     mask.querySelector('[data-act="viats"]').onclick = async () => {
@@ -3490,7 +3512,7 @@ async function openDeploy(dev) {
         const copy = async (id) => {
           const text = mask.querySelector("#" + id).textContent;
           try { await navigator.clipboard.writeText(text); toast("已复制"); }
-          catch { toast("复制失败，请手动选择", true); }
+          catch { toast("复制失败：点一下代码块会全选，按 Ctrl+C", true); }
         };
         mask.querySelectorAll("[data-copy]").forEach(b => {
           b.onclick = () => copy(b.dataset.copy === "ts1" ? "tsCmd1" : "tsCmd2");
