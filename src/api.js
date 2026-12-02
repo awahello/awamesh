@@ -98,9 +98,12 @@ export function healthChecks(devices, req) {
     `${online.length}/${live.length} 在线`);
 
   // 只走 HTTP 的设备会显示「在线」，但隧道一次都没握上手 —— 必须单独提示，否则就是假健康
-  const httpOnly = online.filter(d => d.path === "http").length;
-  add("tunnel", "隧道握手", httpOnly === 0 ? "ok" : "warn",
-    httpOnly === 0 ? "在线设备都握上手了" : `${httpOnly} 台只有 HTTP 通（面板显示在线，实际 mesh 不通）`);
+  // 必须点名是哪台：只说「1 台」等于让人一台台去 ping，等于没说
+  const httpOnly = online.filter(d => d.path === "http");
+  add("tunnel", "隧道握手", httpOnly.length === 0 ? "ok" : "warn",
+    httpOnly.length === 0
+      ? "在线设备都握上手了"
+      : `${httpOnly.length} 台只有 HTTP 通（面板显示在线，实际 mesh 不通）：${httpOnly.slice(0, 4).map(d => d.name).join("、")}${httpOnly.length > 4 ? ` 等 ${httpOnly.length} 台` : ""}`);
 
   let managed = false;
   try { managed = isManaged(); } catch { /* ignore */ }
