@@ -751,6 +751,33 @@ export async function sampleConnections() {
       addEvent("device", `${r.name} 定时重试直连`, r.id);
     }
   }
+  // hub 自愈：绑的 hub 自己都握不上手（连续 3 轮）→ 解绑，回落控制台。
+  // 之前只有「节点上报 hubRtt」这一条触发路径：节点脚本不上报 hubRtt，就永远卡在一个死 hub 上，
+  // 表现为「整片 mesh 都不通，但面板上每台都显示在线」（0.49.61）。
+  // 只在 hub 真的失联时动手，且沿用 hub_switch_at 的冷却，不做来回切。
+  const hubRows = db.prepare(`SELECT d.id, d.name, p.public_key FROM devices d
+    JOIN wg_peers p ON p.device_id = d.id
+    WHERE d.revoked_at IS NULL AND IFNULL(d.roles,'') LIKE '%hub%'`).all();
+  const deadHubs = new Map();
+  for (const h of hubRows) {
+    const p = dump.find(x => x.publicKey === h.public_key);
+    const age = p && p.handshake ? t - p.handshake : Infinity;
+    if (!p || !p.handshake || age > 180) deadHubs.set(h.id, h.name);
+  }
+  if (deadHubs.size) {
+    const bound = db.prepare("SELECT id, name, hub_id, hub_miss FROM devices WHERE IFNULL(hub_id,'') != '' AND revoked_at IS NULL").all();
+    for (const b of bound) {
+      if (!deadHubs.has(b.hub_id)) continue;
+      const miss = Number(b.hub_miss || 0) + 1;
+      if (miss >= 3) {
+        db.prepare("UPDATE devices SET hub_id = NULL, hub_miss = 0 WHERE id = ?").run(b.id);
+        addEvent("device", `${b.name} 的 hub（${deadHubs.get(b.hub_id)}）连续 3 轮无握手，已自动回落控制台`, b.id);
+      } else {
+        db.prepare("UPDATE devices SET hub_miss = ? WHERE id = ?").run(miss, b.id);
+      }
+    }
+  }
+
   // 内置中继的流量 = 所有对端收发之和（控制台就是星型中心）
   if (dump.length) {
     const bytes = dump.reduce((a, p) => a + (p.rx || 0) + (p.tx || 0), 0);

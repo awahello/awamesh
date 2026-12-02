@@ -201,6 +201,11 @@ try {
   const stp = await req("/api/join/state?format=shell", { headers: { authorization: `Bearer ${paDep.body.token}` } });
   ok("多设备带 endpoint 时 state 不报错", stp.status === 200 && /wg set/.test(stp.text), `${stp.status} ${stp.text.slice(0, 120)}`);
 
+  // ---- 回归 41：hub 自己失联要能自动解绑，不能只等节点上报 hubRtt（0.49.61）----
+  const apiSrc = fs.readFileSync("src/api.js", "utf8");
+  ok("采样里判定 hub 自身失联", /deadHubs\.set\(h\.id, h\.name\)/.test(apiSrc) && /age > 180/.test(apiSrc));
+  ok("hub 连续 3 轮无握手才解绑", /miss >= 3[\s\S]{0,120}hub_id = NULL/.test(apiSrc));
+
   // ---- 回归 29：上游域名（应用按域名选模板）----
   ok("反代支持 upstreamHost", /opts\.upstreamHost/.test(fs.readFileSync("src/proxy.js", "utf8")));
   ok("sites 有 upstream_host 列", /ALTER TABLE sites ADD COLUMN upstream_host/.test(fs.readFileSync("src/db.js", "utf8")));
