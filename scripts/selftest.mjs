@@ -48,6 +48,14 @@ async function call(p, opts = {}) {
 try {
   check("服务启动", await waitUp(), "健康检查未通过");
 
+  // 版本号只能有一个来源：package.json。曾经 src/config.js 里也写死一份，
+  // 结果镜像更新了 /api/health 还报旧版本，升级脚本误判「版本没变」。
+  {
+    const pkgVer = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+    const h = await (await fetch(base + "/api/health")).json();
+    check("health 版本号与 package.json 一致", h.version === pkgVer, `health=${h.version} pkg=${pkgVer}`);
+  }
+
   const cred = fs.readFileSync(path.join(dir, "initial-admin.txt"), "utf8").split("\n")[1].trim();
   check("首次口令已生成", cred.length >= 8, cred);
 

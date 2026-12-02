@@ -2767,7 +2767,7 @@ async function viewSettings(main) {
     }
   };
   main.querySelector("#copyUpgrade").onclick = async () => {
-    const cmd = "curl -fsSL https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh | sh";
+    const cmd = "curl -fsSL -o /tmp/awamesh-upgrade.sh https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh && sh /tmp/awamesh-upgrade.sh";
     try { await navigator.clipboard.writeText(cmd); toast("已复制，在服务器上执行即可"); }
     catch { toast("复制失败，请手动选择", true); }
   };

@@ -9,6 +9,11 @@
   刻意**不挂** `/var/run/docker.sock`：那等于把宿主 root 交给容器。
 - 顺手修「一键接入」点了没反应：`/api/relays/:id/onboard` 里 `await startFrpc()` 会卡在从 GitHub 下 frp
   （`fetch` 没有超时），整个请求 pending，前端连弹窗都出不来。改成同步返回 + 后台启动，下载加 20 秒超时。
+- **版本号只认 `package.json`**：`src/config.js` 里原来还写死一份 `version: "0.49.66"`，改 package.json
+  忘了改它就出现「镜像明明更新了，`/api/health` 永远报旧版本」，升级脚本跟着误判「版本没变」。
+  现在 `readVersion()` 直接读 package.json，selftest 加了对齐断言，再也不会两边打架。
+- 升级/安装命令改成「先落盘再执行」：`curl -o /tmp/x.sh … && sh /tmp/x.sh`。
+  `curl | sh` 一旦连接被掐断，sh 会在半行处报 `Unterminated quoted string`，前面跑过的看起来像全跑完了。
 
 ## 0.49.66
 - 设备「配置」弹层新增「出口地址」输入框（之前只有「重置出口地址」，没法人工纠正）。

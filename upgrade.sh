@@ -1,6 +1,8 @@
 #!/bin/sh
 # awamesh 通用升级脚本（以后升级都用这一条，不用记版本）
-#   curl -fsSL https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh | sh
+#   curl -fsSL -o /tmp/awamesh-upgrade.sh https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh && sh /tmp/awamesh-upgrade.sh
+# 先落盘再跑：curl | sh 遇到连接被掐断，会在半行处报 Unterminated quoted string，
+# 脚本只执行了一半却看不出失败。
 # 可选参数：--dir /opt/awamesh  --no-backup
 set -u
 

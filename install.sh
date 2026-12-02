@@ -138,5 +138,5 @@ cat <<EOF
    2) 设置 → 检测连通性，确认「已接管 awa0」
    3) 设备 → 添加设备 → 一键部署，把命令跑到 OpenWrt / Linux 上
 ────────────────────────────────────────
-之后升级用：curl -fsSL https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh | sh
+之后升级用：curl -fsSL -o /tmp/awamesh-upgrade.sh https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh && sh /tmp/awamesh-upgrade.sh
 EOF

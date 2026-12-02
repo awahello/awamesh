@@ -1,7 +1,10 @@
 #!/bin/sh
 # awamesh 升级代理 —— 装一次，之后网页上「一键升级 / 自动升级」就能直接生效。
 #
-#   curl -fsSL https://raw.githubusercontent.com/awahello/awamesh/main/scripts/awa-upgrade-agent.sh | sh -s -- --dir /opt/awamesh
+#   curl -fsSL -o /tmp/awa-upgrade-agent.sh https://raw.githubusercontent.com/awahello/awamesh/main/scripts/awa-upgrade-agent.sh && sh /tmp/awa-upgrade-agent.sh --dir /opt/awamesh
+#
+# 先落盘再跑：curl | sh 一旦连接被掐断，sh 会在半行处报 Unterminated quoted string，
+# 看着像执行完了，其实后半段（systemd 单元）根本没写。
 #
 # 它做三件事：
 #   1. 把 /usr/local/bin/awa-upgrade-agent 写进去（真正的执行体）

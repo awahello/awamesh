@@ -1990,7 +1990,9 @@ export async function updateCheck() {
     current: cfg.version,
     latest: latest || "",
     outdated: !!latest && cmp(latest, cfg.version) > 0,
-    command: "curl -fsSL https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh | sh",
+    // 先落盘再执行：curl | sh 遇到连接被截断时，sh 会在半个字符串处报
+    // "Unterminated quoted string"，脚本只跑了一半却看着像跑完了。
+    command: "curl -fsSL -o /tmp/awamesh-upgrade.sh https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh && sh /tmp/awamesh-upgrade.sh",
     docs: "https://github.com/awahello/awamesh#更新升级到新版本",
   };
 }
@@ -2008,7 +2010,7 @@ const AGENT_REQ = () => `${cfg.dataDir}/upgrade.request`;
 const AGENT_LOG = () => `${cfg.dataDir}/upgrade.log`;
 
 export const UPGRADE_AGENT_CMD =
-  "curl -fsSL https://raw.githubusercontent.com/awahello/awamesh/main/scripts/awa-upgrade-agent.sh | sh -s -- --dir /opt/awamesh";
+  "curl -fsSL -o /tmp/awa-upgrade-agent.sh https://raw.githubusercontent.com/awahello/awamesh/main/scripts/awa-upgrade-agent.sh && sh /tmp/awa-upgrade-agent.sh --dir /opt/awamesh";
 
 function readJsonFile(p) {
   try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; }

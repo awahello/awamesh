@@ -4,8 +4,23 @@ import crypto from "node:crypto";
 
 const env = process.env;
 
+/**
+ * 版本号只认 package.json。
+ * 以前这里也写死一份（version: "0.49.66"），改 package.json 忘了改这里，
+ * 就会出现「镜像明明更新了，/api/health 永远报旧版本」，升级脚本还会误判失败。
+ */
+function readVersion() {
+  for (const rel of ["../package.json", "../../package.json"]) {
+    try {
+      const j = JSON.parse(fs.readFileSync(new URL(rel, import.meta.url), "utf8"));
+      if (j && j.version) return String(j.version);
+    } catch { /* 试下一个位置 */ }
+  }
+  return "0.0.0";
+}
+
 export const cfg = {
-  "version": "0.49.66",
+  version: readVersion(),
   port: Number(env.AWA_PORT || 18443),
   host: env.AWA_HOST || "0.0.0.0",
   dataDir: path.resolve(env.AWA_DATA_DIR || "./data"),
