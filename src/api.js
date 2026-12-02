@@ -487,6 +487,9 @@ export async function peersForNode(nodeToken, hostHeader) {
         routes: splitRoutes(self.routes),
         // 节点侧守护用：控制台健康检查地址 + 备用入口（hub）
         healthUrl: `${publicBase({ headers: { host: hostHeader } })}/api/health`,
+        // 控制台自己的公钥。空 = 这次没取到（wg 一时读不到 / 自定义服务端），
+        // 节点脚本据此决定「要不要清理对端」——取不到就绝不清，否则会把控制台对端删掉（0.49.63）
+        consoleKey: serverPubOnly || "",
         fallback: fb ? {
           name: fb.name,
           publicKey: fb.public_key,
@@ -530,6 +533,7 @@ export async function peersForNode(nodeToken, hostHeader) {
       endpoint: self.endpoint || "",
       roles: String(self.roles || "node").split(",").filter(Boolean),
       routes: splitRoutes(self.routes),
+      consoleKey: serverPub || "",
     },
     peers,
   };

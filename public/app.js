@@ -496,11 +496,13 @@ async function viewDevices(main) {
   // 设备页直接给出「为什么离线」的结论，不用翻日志
   const chk = S.backend === "wg" ? await api("/api/wg/check").catch(() => null) : null;
   const neverSeen = (d.devices || []).filter(x => !x.revoked_at && !x.last_seen).length;
+  // 只走 HTTP 心跳、隧道没握上手的设备：面板上显示「在线」，实际 mesh 不通
+  const httpOnly = (d.devices || []).filter(x => !x.revoked_at && x.online && x.path === "http").length;
   const allDev = (d.devices || []);
   const allRelay = allDev.filter(x => !x.revoked_at).length > 1 && allDev.every(x => x.revoked_at || x.path !== "direct");
   main.innerHTML = `
     <div class="head">
-      <div><h1>设备</h1><div class="sub">${d.total} 台 · ${d.online} 在线 · ${d.relay} 台走中继</div></div>
+      <div><h1>设备</h1><div class="sub">${d.total} 台 · ${d.online} 在线 · ${d.relay} 台走中继${httpOnly ? ` · <span style="color:var(--warn)">${httpOnly} 台仅 HTTP（隧道未通）</span>` : ""}</div></div>
       <div class="head-actions">
         <input id="q" placeholder="搜索名称 / IP" value="${esc(S.q)}" style="padding:5px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);width:150px">
         ${S.backend === "wg" ? `<button class="btn" data-act="sync">同步状态</button>` : ""}
@@ -519,8 +521,8 @@ async function viewDevices(main) {
       </div>
       <div class="code" style="margin-top:8px">cd /opt/awamesh && sed -i '/^    cap_add:/i\    privileged: true' docker-compose.yml && docker compose up -d --force-recreate</div>
       <div class="muted" style="margin-top:6px;font-size:11.5px">改完去「设置」点「检测连通性」，看到「已接管 awa0」再回这一页。</div>
-    </div>` : chk && chk.managed && neverSeen > 0 ? `<div class="card" style="margin-bottom:12px;border-color:var(--warn)">
-      <b>接口已托管，但 ${neverSeen} 台设备一次握手都没成功</b>
+    </div>` : chk && chk.managed && (neverSeen > 0 || httpOnly > 0) ? `<div class="card" style="margin-bottom:12px;border-color:var(--warn)">
+      <b>${neverSeen > 0 ? `接口已托管，但 ${neverSeen} 台设备一次握手都没成功` : `${httpOnly} 台设备只有 HTTP 通，隧道没握上手`}</b>
       <div style="margin-top:8px"><button class="btn sm" id="resetHub">全部回到「经控制台」</button></div>
       <div class="muted" style="margin-top:6px;font-size:11.5px">
         控制台这边在 udp ${esc(String(chk.listenPort || "?"))} 上监听，所以问题在「包到不了」：<br>

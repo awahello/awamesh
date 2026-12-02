@@ -598,9 +598,11 @@ const server = http.createServer(async (req, res) => {
       lines.push(`fi`);
 
       // 清理控制台已经不认的 peer（吊销/删除的设备）
-      // 只有确实拿到了对端列表才清理；列表为空时绝不能执行（否则会把所有对端删光）
-      if (data.peers.length) {
-        lines.push(`KEEP="${data.peers.map(x => x.publicKey).join(" ")}"`);
+      // 只有确实拿到了对端列表 + 拿得到控制台自己的公钥时才清理；
+      // 否则列表里可能缺「控制台」那条，清理循环会把节点唯一能回控制台的对端删掉 —— 整台从此失联（0.49.63）
+      const conKey = String((data.self && data.self.consoleKey) || "");
+      if (data.peers.length && conKey) {
+        lines.push(`KEEP="${data.peers.map(x => x.publicKey).join(" ")} ${conKey}"`);
         lines.push(`if [ -n "$KEEP" ]; then`);
         lines.push(`  for p in $(wg show "$IFACE" peers 2>/dev/null); do`);
         lines.push(`    case " $KEEP " in *" $p "*) ;; *) wg set "$IFACE" peer "$p" remove 2>/dev/null || true ;; esac`);

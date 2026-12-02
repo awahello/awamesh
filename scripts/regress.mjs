@@ -211,6 +211,11 @@ try {
   ok("体检里单列隧道握手", /add\("tunnel", "隧道握手"/.test(apiSrc));
   ok("设备页标出仅 HTTP 的设备", /台仅 HTTP（隧道未通）/.test(appjs));
 
+  // ---- 回归 43：取不到控制台公钥时，绝不能清理对端（会把节点唯一回控制台的 peer 删掉）----
+  const srvSrc = fs.readFileSync("src/server.js", "utf8");
+  ok("取不到控制台公钥时不清对端", /data\.peers\.length && conKey/.test(srvSrc), "state 脚本的清理条件");
+  ok("清理名单永远包含控制台公钥", /join\(" "\)\} \$\{conKey\}/.test(srvSrc), "KEEP 里要带 conKey");
+
   // ---- 回归 29：上游域名（应用按域名选模板）----
   ok("反代支持 upstreamHost", /opts\.upstreamHost/.test(fs.readFileSync("src/proxy.js", "utf8")));
   ok("sites 有 upstream_host 列", /ALTER TABLE sites ADD COLUMN upstream_host/.test(fs.readFileSync("src/db.js", "utf8")));
