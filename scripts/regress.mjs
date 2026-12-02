@@ -132,6 +132,20 @@ try {
   ok("控制台对端不会被写成 hub 的地址", (st3.text.match(/9\.9\.9\.9:51820/g) || []).length === 1,
     `hub 地址出现 ${(st3.text.match(/9\.9\.9\.9:51820/g) || []).length} 次（只应出现在 hub 那条对端上）`);
 
+  // ---- 回归 44：出口填的是 DDNS 域名时，节点上报的 IP 不能把它冲掉（0.49.65）----
+  const { DatabaseSync: DS2 } = await import("node:sqlite");
+  const db2 = new DS2(path.join(DIR, "awamesh.db"));
+  db2.prepare("UPDATE devices SET endpoint = 'leaf.example.com:51820' WHERE id = ?").run(d3.body.id);
+  db2.close();
+  await fetch(BASE + "/api/join/hit", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${dep3.body.token}` },
+    body: JSON.stringify({ endpoint: "1.2.3.4:51820" }),
+  });
+  const dl2 = await req("/api/devices");
+  const row2 = (dl2.body.devices || []).find(x => x.id === d3.body.id);
+  ok("DDNS 域名不会被上报 IP 覆盖", String(row2?.endpoint || "").includes("leaf.example.com"), String(row2?.endpoint));
+
   // ---- 回归 10：任务类型白名单（0.31.0）----
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(path.join(DIR, "awamesh.db"));

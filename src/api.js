@@ -664,11 +664,20 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
     effective = `${self.ts_ip}:51820`;
   }
 
+  // 用户把出口地址填成了域名（DDNS）：动态 IP 每次都变，节点自报的 IP 不能把域名冲掉，
+  // 内核学到的旧 IP 也不能覆盖它。域名交给 wg 每轮重新解析，IP 变了自然跟上（0.49.65）
+  const curHost = String(self.endpoint || "").split(":")[0];
+  const keepName = /[a-z]/i.test(curHost);
+  const nameEp = keepName
+    ? (String(self.endpoint).includes(":") ? self.endpoint : `${self.endpoint}:${Number(port) || self.wg_port || 51820}`)
+    : "";
+
   db.prepare("UPDATE devices SET endpoint = ?, reported_endpoint = ?, wg_port = ?, last_hit = ?, last_seen = ? WHERE id = ?")
-    .run(effective, epFull, Number(port) || null, now(), now(), self.id);
+    .run(keepName ? self.endpoint : effective, epFull, Number(port) || null, now(), now(), self.id);
 
   if (isManaged() && peer?.public_key) {
     if (self.via_ts && self.ts_ip) await wg.setEndpoint(peer.public_key, `${self.ts_ip}:51820`);
+    else if (keepName) await wg.setEndpoint(peer.public_key, nameEp);
     else if (!mismatch) await wg.setEndpoint(peer.public_key, epFull);
   }
   return { ok: true, changed: self.endpoint !== effective, endpoint: effective, reported: epFull, mismatch };
