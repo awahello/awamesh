@@ -377,6 +377,9 @@ export async function peersForNode(nodeToken, hostHeader) {
   // 数据流：A → 控制台 → B（控制台需要 ip_forward=1，启动时自动开）。
   const p2pGlobal = setting("p2p") === "1";   // 默认经控制台转发（最稳）；确认两台能直连再逐台开
   const hubEndpoint = self.hub_endpoint || hubEp(hostHeader);
+  // 控制台自己的入口地址。「控制台」那条对端只能用这个 —— 用 hubEndpoint 会把绑了 hub 的节点
+  // 指向 hub 的地址，等于让节点去跟 hub 握手却以为在跟控制台握手（0.49.60 修的）。
+  const consoleEp = hubEp(hostHeader);
   // 直连判定要用到「控制台自己的主机名」，必须在下面 p2p 直连那段之前就绪
   const hubHosts = hubHostSet();
 
@@ -486,7 +489,7 @@ export async function peersForNode(nodeToken, hostHeader) {
           publicKey: serverPubOnly,
           allowed,
           routes: [],
-          endpoint: hubEndpoint || "",
+          endpoint: consoleEp || "",
         },
         // 自动直连：上一轮握手成功的对端才加 /32，失败下一轮自动移除回落控制台
         ...directPeers,
@@ -504,7 +507,7 @@ export async function peersForNode(nodeToken, hostHeader) {
       publicKey: serverPub,
       allowed: cfg.meshCidr || "10.88.0.0/24",
       routes: [],
-      endpoint: hubEndpoint || "",
+      endpoint: consoleEp || "",
     });
   }
 

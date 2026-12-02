@@ -2,6 +2,14 @@
 
 本项目遵循语义化版本；`0.x` 阶段内部结构可能调整，升级前请备份 `data/`。
 
+## 0.49.60
+- 修复「绑了 hub 的节点，控制台那条对端的 endpoint 被写成 hub 的地址」：`peersForNode` 里两处「控制台」对端
+  都用 `hubEndpoint`（= `self.hub_endpoint`，即 hub 的地址），结果节点以为在跟控制台握手、实际连的是 hub。
+  hub 一掉线，这些节点连 `10.88.0.1` 都不通，表现就是「整片 mesh 都不通」。
+  现在「控制台」对端固定用 `hubEp()`（控制台自己的入口），hub 对端才用 `hub_endpoint`。
+- 回归补三条：leaf 能绑到 hub / hub 记下上报 endpoint / 控制台对端不会被写成 hub 的地址
+  （之前的 hub 用例没给 hub 一个真实 endpoint，`hubEndpoint` 恰好等于控制台地址，测不出来）。
+
 ## 0.49.59
 - 修复 `peersForNode` 里的 `ReferenceError: hubHosts is not defined`：`hubHosts` 定义在另一个函数作用域里，
   只要「除自己之外还有一台带 endpoint 的设备」就必炸 → `/api/join/state` 返回 500 →

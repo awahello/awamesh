@@ -104,12 +104,33 @@ try {
 
   // ---- 回归 9：hub 绑定时 hub 对端 allowed-ips 是整段 mesh（0.30.1）----
   const d2 = await req("/api/devices", { method: "POST", body: JSON.stringify({ name: "hub1" }) });
+  // 给 hub 一个真实 endpoint：否则 hubEndpoint 会退回控制台地址，测不出「控制台被写成 hub」这个 bug
+  const depHub = await req(`/api/devices/${d2.body.id}/deploy`, { method: "POST", body: "{}" });
+  await fetch(BASE + "/api/join/hit", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${depHub.body.token}` },
+    body: JSON.stringify({ endpoint: "9.9.9.9:51820" }),
+  });
+  // 角色要放在 deploy 之后设：deploy 会重建设备记录
   await req(`/api/devices/${d2.body.id}/roles`, { method: "POST", body: JSON.stringify({ roles: ["node", "hub"] }) });
   const d3 = await req("/api/devices", { method: "POST", body: JSON.stringify({ name: "leaf1" }) });
   const dep3 = await req(`/api/devices/${d3.body.id}/deploy`, { method: "POST", body: "{}" });
-  await req(`/api/devices/${d3.body.id}/hub`, { method: "POST", body: JSON.stringify({ hubId: d2.body.id }) });
+  const bind = await req(`/api/devices/${d3.body.id}/hub`, { method: "POST", body: JSON.stringify({ hubId: d2.body.id }) });
+  ok("leaf 能绑到 hub", bind.status === 200 && bind.body.hubId === d2.body.id, bind.text.slice(0, 120));
+  const dl = await req("/api/devices");
+  const hubRow = (dl.body.devices || []).find(x => x.id === d2.body.id);
+  ok("hub 设备记下了上报的 endpoint", String(hubRow?.endpoint || "").includes("9.9.9.9"), JSON.stringify(hubRow?.endpoint));
+  // 让 leaf 上报 hubRtt，控制台据此把 hub_endpoint 落库 —— 线上就是这么进入「控制台被写成 hub」的
+  await fetch(BASE + "/api/join/hit", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${dep3.body.token}` },
+    body: JSON.stringify({ hubRtt: `console:100,${d2.body.id}:20` }),
+  });
   const st3 = await req("/api/join/state?format=shell", { headers: { authorization: `Bearer ${dep3.body.token}` } });
   ok("接 hub 的节点 allowed-ips 覆盖整个 mesh", /allowed-ips '10\.88\.0\.0\/24'/.test(st3.text), st3.text.match(/allowed-ips '[^']+'/)?.[0]);
+  // 回归 40：控制台那条对端的 endpoint 必须还是控制台，不能被 hubEndpoint 顶掉（0.49.60）
+  ok("控制台对端不会被写成 hub 的地址", (st3.text.match(/9\.9\.9\.9:51820/g) || []).length === 1,
+    `hub 地址出现 ${(st3.text.match(/9\.9\.9\.9:51820/g) || []).length} 次（只应出现在 hub 那条对端上）`);
 
   // ---- 回归 10：任务类型白名单（0.31.0）----
   const { DatabaseSync } = await import("node:sqlite");
