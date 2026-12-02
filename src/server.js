@@ -594,8 +594,13 @@ const server = http.createServer(async (req, res) => {
         lines.push(`CONEP='${String(conPeer.endpoint).replace(/'/g, "'\\''")}'`);
       }
       for (const x of data.peers) {
+        // allowed 为空绝不能下发：`wg set peer X allowed-ips ''` 会把这个对端
+        // 的 AllowedIPs 清成 (none)，之后从它进来的包全被丢掉，面板上看握手还是新的
+        // —— 曾经就是酱紫把 10.88.0.3 变成「能握手但 ping 不通」的。
+        const allow = String(x.allowed || "").trim();
+        if (!x.publicKey || !allow) continue;
         const ep = x.endpoint && x.endpoint !== "-" ? `endpoint ${q(x.endpoint)} ` : "";
-        lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} allowed-ips ${q(x.allowed)} ${ep}persistent-keepalive 25 2>/dev/null || true`);
+        lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} allowed-ips ${q(allow)} ${ep}persistent-keepalive 25 2>/dev/null || true`);
       }
       // 配置文件也要跟着改：否则节点重启会用回旧 IP，直到下一轮守护修正
       lines.push(`CONF="/etc/wireguard/$IFACE.conf"`);
@@ -626,6 +631,14 @@ const server = http.createServer(async (req, res) => {
         lines.push(`CONEP='${String(con.endpoint || "").replace(/'/g, "'\\''")}'`);
         lines.push(`CONALLOW='${String(con.allowed || "").replace(/'/g, "'\\''")}'`);
         lines.push(`HEALTH='${String((data.self && data.self.healthUrl) || "").replace(/'/g, "'\\''")}'`);
+        // allowed 为空时不要传 allowed-ips —— 传空串等于把对端清成 (none)，回不了头
+        lines.push(`setpeer() {`);
+        lines.push(`  if [ -n "$3" ]; then`);
+        lines.push(`    wg set "$IFACE" peer "$1" allowed-ips "$3" endpoint "$2" persistent-keepalive 25 2>/dev/null || true`);
+        lines.push(`  else`);
+        lines.push(`    wg set "$IFACE" peer "$1" endpoint "$2" persistent-keepalive 25 2>/dev/null || true`);
+        lines.push(`  fi`);
+        lines.push(`}`);
         lines.push(`if [ -n "$FBPUB" ] && [ -n "$FBEP" ] && [ -n "$CONPUB" ]; then`);
         lines.push(`  NOW=$(date +%s)`);
         lines.push(`  HS=$(wg show "$IFACE" latest-handshakes 2>/dev/null | awk -v k="$CONPUB" '$1==k{print $2}')`);
@@ -633,13 +646,13 @@ const server = http.createServer(async (req, res) => {
         lines.push(`  if [ "$HASFB" = "0" ]; then`);
         lines.push(`    if [ -z "$HS" ] || [ "$HS" = "0" ] || [ $((NOW-HS)) -gt 300 ]; then`);
         lines.push(`      wg set "$IFACE" peer "$CONPUB" remove 2>/dev/null || true`);
-        lines.push(`      wg set "$IFACE" peer "$FBPUB" allowed-ips "$FBALLOW" endpoint "$FBEP" persistent-keepalive 25 2>/dev/null || true`);
+        lines.push(`      setpeer "$FBPUB" "$FBEP" "$FBALLOW"`);
         lines.push(`      echo "$(date) 控制台失联，已切备用入口 $FBEP" >> /var/log/awa-peers.log 2>/dev/null || true`);
         lines.push(`    fi`);
         lines.push(`  else`);
         lines.push(`    if [ -n "$HEALTH" ] && curl -fsS --max-time 4 "$HEALTH" >/dev/null 2>&1; then`);
         lines.push(`      wg set "$IFACE" peer "$FBPUB" remove 2>/dev/null || true`);
-        lines.push(`      wg set "$IFACE" peer "$CONPUB" allowed-ips "$CONALLOW" endpoint "$CONEP" persistent-keepalive 25 2>/dev/null || true`);
+        lines.push(`      setpeer "$CONPUB" "$CONEP" "$CONALLOW"`);
         lines.push(`      echo "$(date) 控制台恢复，已切回" >> /var/log/awa-peers.log 2>/dev/null || true`);
         lines.push(`    fi`);
         lines.push(`  fi`);

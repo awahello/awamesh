@@ -1,5 +1,5 @@
 // 一键部署链路自测：node scripts/deploy-test.mjs
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -156,6 +156,20 @@ try {
 
   r = await call(`/api/devices/${id}/deploy`, { method: "POST", body: "{}" });
   const t3 = r.body.token;
+
+  // 节点每 60 秒执行的就是这段 shell。语法错一次整台设备就同步不上；
+  // 下发空 allowed-ips 会把对端清成 (none) —— 握手正常但一个包都过不去。
+  r = await call("/api/join/state?format=shell", { headers: { Authorization: `Bearer ${t3}`, "Content-Type": "text/plain" } });
+  {
+    const tmp = path.join(os.tmpdir(), `awa-state-${Date.now()}.sh`);
+    fs.writeFileSync(tmp, r.text);
+    let ok = true, err = "";
+    try { execFileSync("sh", ["-n", tmp], { stdio: "pipe" }); }
+    catch (e) { ok = false; err = String(e.stderr || e.message).slice(0, 160); }
+    fs.unlinkSync(tmp);
+    check("下发的 state 脚本语法正确", ok, err);
+    check("不会下发空 allowed-ips", !r.text.includes("allowed-ips ''"), "出现了 allowed-ips ''");
+  }
 
   await call(`/api/devices/${id}/revoke`, { method: "POST", body: "{}" });
   r = await call("/api/join/state?format=shell", { headers: { Authorization: `Bearer ${t3}`, "Content-Type": "text/plain" } });
