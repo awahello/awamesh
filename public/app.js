@@ -618,6 +618,8 @@ function openEditDevice(dev) {
       <input id="eName" value="${esc(dev.name)}" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0 10px">
       <label class="dim" style="font-size:11px">标签（逗号分隔，方便筛选）</label>
       <input id="eTags" value="${esc((dev.tags || []).join(","))}" placeholder="home, sg" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0 10px">
+      <label class="dim" style="font-size:11px">出口地址（动态 IP 填 DDNS 域名，别填 IP；留空=由节点自报）</label>
+      <input id="eEndpoint" value="${esc(dev.endpoint || "")}" placeholder="nas.example.com:51820" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0 10px">
       <label class="dim" style="font-size:11px">发布的网段（网关角色用，多个网关不能重叠）</label>
       <input id="eRoutes" value="${esc(dev.routes || "")}" placeholder="10.0.0.0/16, 192.168.1.0/24" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0 10px">
       <label style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><input type="checkbox" id="eP2P" ${dev.p2p !== 0 ? "checked" : ""}> 参与 P2P 直连（关掉则一律经控制台转发）</label>
@@ -635,6 +637,7 @@ function openEditDevice(dev) {
         body: JSON.stringify({
           name: mask.querySelector("#eName").value.trim(),
           tags: mask.querySelector("#eTags").value,
+          endpoint: mask.querySelector("#eEndpoint").value.trim(),
           routes: mask.querySelector("#eRoutes").value,
           p2p: mask.querySelector("#eP2P").checked,
           viaTs: mask.querySelector("#EViaTs").checked,

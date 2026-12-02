@@ -132,11 +132,9 @@ try {
   ok("控制台对端不会被写成 hub 的地址", (st3.text.match(/9\.9\.9\.9:51820/g) || []).length === 1,
     `hub 地址出现 ${(st3.text.match(/9\.9\.9\.9:51820/g) || []).length} 次（只应出现在 hub 那条对端上）`);
 
-  // ---- 回归 44：出口填的是 DDNS 域名时，节点上报的 IP 不能把它冲掉（0.49.65）----
-  const { DatabaseSync: DS2 } = await import("node:sqlite");
-  const db2 = new DS2(path.join(DIR, "awamesh.db"));
-  db2.prepare("UPDATE devices SET endpoint = 'leaf.example.com:51820' WHERE id = ?").run(d3.body.id);
-  db2.close();
+  // ---- 回归 44：出口填的是 DDNS 域名时，节点上报的 IP 不能把它冲掉（0.49.65 / 0.49.66）----
+  const edRes = await req(`/api/devices/${d3.body.id}/edit`, { method: "POST", body: JSON.stringify({ endpoint: "leaf.example.com:51820" }) });
+  ok("面板能手动设置出口地址（DDNS）", edRes.status === 200, edRes.text.slice(0, 120));
   await fetch(BASE + "/api/join/hit", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${dep3.body.token}` },

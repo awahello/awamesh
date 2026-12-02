@@ -4450,6 +4450,24 @@ ingress:
         .map(x => String(x).trim()).filter(Boolean).slice(0, 8);
       db.prepare("UPDATE devices SET tags = ? WHERE id = ?").run(tags.join(","), dev.id);
     }
+    if (body?.endpoint !== undefined) {
+      // 出口地址：动态 IP 的机器填 DDNS 域名，别填 IP（重播就失效）。
+      // 面板之前没有这个入口，只能靠节点自报，导致「代理出口 IP / 旧 IP」没法人工纠正（0.49.66）
+      const val = String(body.endpoint || "").trim();
+      if (val) {
+        const m = /^([a-zA-Z0-9.-]+)(?::(\d{1,5}))?$/.exec(val);
+        if (!m) throw new Error("出口地址格式不对，例：nas.example.com:51820 或 1.2.3.4:51820");
+        const port = Number(m[2] || dev.wg_port || 51820);
+        if (port < 1 || port > 65535) throw new Error("端口不合法");
+        const ep = `${m[1]}:${port}`;
+        db.prepare("UPDATE devices SET endpoint = ? WHERE id = ?").run(ep, dev.id);
+        const peer = db.prepare("SELECT public_key FROM wg_peers WHERE device_id = ?").get(dev.id);
+        if (peer?.public_key && isManaged()) await wg.setEndpoint(peer.public_key, ep).catch(() => {});
+        addEvent("device", `${dev.name} 的出口地址改为 ${ep}`, dev.id);
+      } else {
+        db.prepare("UPDATE devices SET endpoint = NULL WHERE id = ?").run(dev.id);
+      }
+    }
     if (body?.routes !== undefined) {
       const routes = splitRoutes(body.routes).filter(c => /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(c));
       // 多个网关：网段不能和别的设备重叠
