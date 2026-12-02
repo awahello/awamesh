@@ -645,7 +645,9 @@ const server = http.createServer(async (req, res) => {
       // 只有确实拿到了对端列表 + 拿得到控制台自己的公钥时才清理；
       // 否则列表里可能缺「控制台」那条，清理循环会把节点唯一能回控制台的对端删掉 —— 整台从此失联（0.49.63）
       if (data.peers.length && conKey) {
-        lines.push(`KEEP="${data.peers.map(x => x.publicKey).join(" ")} ${conKey}"`);
+        // KEEP 必须带上备用入口的公钥，否则清理循环会把刚切过去的 hub 删掉，
+        // 下一轮又加回来 —— 每 60 秒抖一次，永远握不上手。
+        lines.push(`KEEP="${data.peers.map(x => x.publicKey).join(" ")} ${conKey} ${fb ? fb.publicKey : ""}"`);
         lines.push(`if [ -n "$KEEP" ]; then`);
         lines.push(`  for p in $(wg show "$IFACE" peers 2>/dev/null); do`);
         lines.push(`    case " $KEEP " in *" $p "*) ;; *) wg set "$IFACE" peer "$p" remove 2>/dev/null || true ;; esac`);

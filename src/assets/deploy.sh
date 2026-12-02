@@ -353,6 +353,11 @@ CODE="$(curl -sS -o /tmp/awa.state -w '%{http_code}' --max-time 10 \
   -H "Authorization: Bearer $TOKEN" "$SERVER/api/join/state?format=shell" 2>/dev/null || echo 000)"
 
 STRIKE="/etc/wireguard/awa.401"
+# 控制台下发的是可执行脚本（首行 #!/bin/sh），不是 PEER 数据行。
+# 以前这里只按 PEER 行解析，安装时一个对端都应用不上，要等 60 秒后定时器跑第一轮才通。
+if [ "$CODE" = "200" ] && head -n 1 /tmp/awa.state 2>/dev/null | grep -q '^#!/bin/sh'; then
+  IFACE="$IFACE" sh /tmp/awa.state >/dev/null 2>&1 || true
+fi
 case "$CODE" in
   200) : > "$STRIKE" 2>/dev/null || true ;;
   401)

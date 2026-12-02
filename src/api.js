@@ -9,7 +9,7 @@ import { wg, isManaged } from "./wgsrv.js";
 import { hostInCidr, clientConfig as clientConfigText } from "./wg.js";
 import { secretSetting, saveSecretSetting, seal, open as unseal } from "./secrets.js";
 import { startConnector, connectorStatus } from "./connector.js";
-import { listSites, probeSites, proxyStatus, parseTargets, startProxy, stopProxy, setRewriteInternal, setForceHttps, setKeepHost, setCompatMode, healthOf } from "./proxy.js";
+import { listSites, probeSites, proxyStatus, parseTargets, pickTarget, startProxy, stopProxy, setRewriteInternal, setForceHttps, setKeepHost, setCompatMode, healthOf } from "./proxy.js";
 import { startFrps, stopFrps, frpsStatus, frpcTemplate } from "./frps.js";
 import { startFrpc, stopFrpc, frpcStatus, startTailscaled, stopTailscaled, tailscaleStatus, tailscaleUp } from "./outbound.js";
 
@@ -130,6 +130,22 @@ export function healthChecks(devices, req) {
   add("hub", "Hub（第二服务端）",
     hubs.length === 0 ? "off" : (hubReady ? "ok" : "bad"),
     hubs.length ? `${hubReady}/${hubs.length} 有公网地址` : "未配置：控制台挂掉后数据面会中断");
+
+  // 网段冲突：两台设备发布同一个网段时，内核只留一条路由，另一台就永远不通。
+  // 这类冲突在面板上原本没有任何提示，只能靠 ping 一台台试 —— 直接做成自检项。
+  const routeOwner = new Map();
+  const dups = [];
+  for (const dv of live) {
+    for (const rt of splitRoutes(dv.routes)) {
+      if (routeOwner.has(rt)) dups.push(`${rt}（${routeOwner.get(rt)} / ${dv.name}）`);
+      else routeOwner.set(rt, dv.name);
+    }
+  }
+  add("routes", "发布网段",
+    dups.length ? "bad" : (routeOwner.size ? "ok" : "off"),
+    dups.length
+      ? `冲突：${dups.slice(0, 3).join("、")}${dups.length > 3 ? ` 等 ${dups.length} 处` : ""}`
+      : (routeOwner.size ? `${routeOwner.size} 个网段，无冲突` : "没有设备发布额外网段"));
 
   const tunnels = db.prepare("SELECT * FROM tunnels").all().filter(t => t.source === "awamesh");
   const tunOk = tunnels.filter(t => t.health === "ok").length;
@@ -3975,6 +3991,49 @@ export async function api(req, res, url, body) {
 
     const auto = await syncAutoGateways().catch(() => null);
     return { ok: true, targets, auto, purged };
+  }
+
+  // 前端「强制主源站 / 追踪」两个按钮对应的接口，之前只写了前端没写后端 ——
+  // 点了没反应也不报错，属于「看起来能用其实空转」的那类坑。
+  if (seg[0] === "sites" && seg[2] === "force" && method === "POST") {
+    const row = db.prepare("SELECT * FROM sites WHERE id = ?").get(seg[1]);
+    if (!row) throw new Error("不存在");
+    const on = body?.on === 1 || body?.on === true || body?.on === "1" ? 1 : 0;
+    db.prepare("UPDATE sites SET force_primary = ? WHERE id = ?").run(on, seg[1]);
+    addEvent("site", `${row.hostname} ${on ? "强制主源站（忽略探测结果）" : "取消强制主源站"}`);
+    return { ok: true, force_primary: on };
+  }
+
+  if (seg[0] === "sites" && seg[2] === "trace" && method === "GET") {
+    const row = db.prepare("SELECT * FROM sites WHERE id = ?").get(seg[1]);
+    if (!row) throw new Error("不存在");
+    const list = parseTargets(row.targets);
+    const pick = pickTarget({ ...row, targets: list }) || "";
+    const pickIndex = Math.max(0, list.indexOf(pick));
+
+    // ① 直连源站：面板这台机器能不能取到
+    let status = 0, snippet = "", error = "";
+    try {
+      const r = await fetch(pick, { signal: AbortSignal.timeout(5000) });
+      status = r.status;
+      snippet = (await r.text()).slice(0, 200);
+    } catch (e) { error = e.message; }
+
+    // ② 经面板聚合入口转发：走真实的反代链路（Host 用站点域名）
+    let viaProxy = {};
+    const pport = Number(setting("proxy_port") || 0);
+    if (pport) {
+      try {
+        const r = await fetch(`http://127.0.0.1:${pport}/`, {
+          headers: { Host: row.hostname },
+          signal: AbortSignal.timeout(6000),
+        });
+        const t = await r.text();
+        viaProxy = { status: r.status, bytes: t.length };
+      } catch (e) { viaProxy = { error: e.message }; }
+    }
+
+    return { pick, pickIndex, status, snippet, error, viaProxy, mode: row.mode, forcePrimary: Number(row.force_primary || 0) === 1 };
   }
 
   if (seg[0] === "sites" && seg[2] === "delete" && method === "POST") {
