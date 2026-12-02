@@ -593,14 +593,47 @@ const server = http.createServer(async (req, res) => {
       if (conPeer && conPeer.endpoint) {
         lines.push(`CONEP='${String(conPeer.endpoint).replace(/'/g, "'\\''")}'`);
       }
+
+      // 备用入口（第二服务端）的变量必须在「下发对端」之前就定好：
+      // 整段 mesh 同一时刻只能挂在一个对端上，否则内核按最近添加/最具体的规则选，
+      // 会出现「两个 peer 都声称 10.88.0.0/24」——一台设备 ping 得通、另一台全丢。
+      const conKey = String((data.self && data.self.consoleKey) || "");
+      const fb = data.self && data.self.fallback;
+      const con = (data.peers || []).find(x => x.name === "控制台") || {};
+      if (fb && fb.publicKey && fb.endpoint) {
+        const sq = (v) => String(v || "").replace(/'/g, "'\\''");
+        lines.push(`FBPUB='${sq(fb.publicKey)}'`);
+        lines.push(`FBEP='${sq(fb.endpoint)}'`);
+        lines.push(`FBALLOW='${sq(fb.allowed)}'`);
+        lines.push(`CONPUB='${sq(con.publicKey)}'`);
+        lines.push(`CONEP='${sq(con.endpoint)}'`);
+        lines.push(`CONALLOW='${sq(con.allowed)}'`);
+        lines.push(`CONIP='${sq(con.address)}'`);
+        lines.push(`HEALTH='${sq(data.self && data.self.healthUrl)}'`);
+        // allowed 为空时不要传 allowed-ips —— 传空串等于把对端清成 (none)，回不了头
+        lines.push(`setpeer() {`);
+        lines.push(`  if [ -n "$3" ]; then`);
+        lines.push(`    wg set "$IFACE" peer "$1" allowed-ips "$3" endpoint "$2" persistent-keepalive 25 2>/dev/null || true`);
+        lines.push(`  else`);
+        lines.push(`    wg set "$IFACE" peer "$1" endpoint "$2" persistent-keepalive 25 2>/dev/null || true`);
+        lines.push(`  fi`);
+        lines.push(`}`);
+        // 备用入口已经生效时，控制台那条只留自己的 /32，把整段 mesh 让给 hub
+        lines.push(`CONALLOW_EFF="$CONALLOW"`);
+        lines.push(`if [ -n "$FBPUB" ] && [ -n "$CONIP" ] && wg show "$IFACE" peers 2>/dev/null | grep -qx "$FBPUB"; then`);
+        lines.push(`  CONALLOW_EFF="$CONIP/32"`);
+        lines.push(`fi`);
+      }
       for (const x of data.peers) {
         // allowed 为空绝不能下发：`wg set peer X allowed-ips ''` 会把这个对端
         // 的 AllowedIPs 清成 (none)，之后从它进来的包全被丢掉，面板上看握手还是新的
         // —— 曾经就是酱紫把 10.88.0.3 变成「能握手但 ping 不通」的。
         const allow = String(x.allowed || "").trim();
         if (!x.publicKey || !allow) continue;
+        // 控制台那条在「备用入口生效」时要降成 /32，具体值由上面算好的 CONALLOW_EFF 给
+        const isCon = conKey && x.publicKey === conKey && fb && fb.publicKey;
         const ep = x.endpoint && x.endpoint !== "-" ? `endpoint ${q(x.endpoint)} ` : "";
-        lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} allowed-ips ${q(allow)} ${ep}persistent-keepalive 25 2>/dev/null || true`);
+        lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} allowed-ips ${isCon ? '"$CONALLOW_EFF"' : q(allow)} ${ep}persistent-keepalive 25 2>/dev/null || true`);
       }
       // 配置文件也要跟着改：否则节点重启会用回旧 IP，直到下一轮守护修正
       lines.push(`CONF="/etc/wireguard/$IFACE.conf"`);
@@ -611,7 +644,6 @@ const server = http.createServer(async (req, res) => {
       // 清理控制台已经不认的 peer（吊销/删除的设备）
       // 只有确实拿到了对端列表 + 拿得到控制台自己的公钥时才清理；
       // 否则列表里可能缺「控制台」那条，清理循环会把节点唯一能回控制台的对端删掉 —— 整台从此失联（0.49.63）
-      const conKey = String((data.self && data.self.consoleKey) || "");
       if (data.peers.length && conKey) {
         lines.push(`KEEP="${data.peers.map(x => x.publicKey).join(" ")} ${conKey}"`);
         lines.push(`if [ -n "$KEEP" ]; then`);
@@ -620,32 +652,16 @@ const server = http.createServer(async (req, res) => {
         lines.push(`  done`);
         lines.push(`fi`);
       }
-      // 控制台失联 → 自动切到备用入口（hub）；恢复且 HTTP 健康 → 切回
-      const fb = data.self && data.self.fallback;
+      // 控制台失联 → 自动切到备用入口（hub）；恢复且 HTTP 健康 → 切回。
+      // 变量和 setpeer 在上面「下发对端」之前就定义好了，这里只做切换动作。
       if (fb && fb.publicKey && fb.endpoint) {
-        const con = (data.peers || []).find(x => x.name === "控制台") || {};
-        lines.push(`FBPUB='${String(fb.publicKey).replace(/'/g, "'\\''")}'`);
-        lines.push(`FBEP='${String(fb.endpoint).replace(/'/g, "'\\''")}'`);
-        lines.push(`FBALLOW='${String(fb.allowed || "").replace(/'/g, "'\\''")}'`);
-        lines.push(`CONPUB='${String(con.publicKey || "").replace(/'/g, "'\\''")}'`);
-        lines.push(`CONEP='${String(con.endpoint || "").replace(/'/g, "'\\''")}'`);
-        lines.push(`CONALLOW='${String(con.allowed || "").replace(/'/g, "'\\''")}'`);
-        lines.push(`HEALTH='${String((data.self && data.self.healthUrl) || "").replace(/'/g, "'\\''")}'`);
-        // allowed 为空时不要传 allowed-ips —— 传空串等于把对端清成 (none)，回不了头
-        lines.push(`setpeer() {`);
-        lines.push(`  if [ -n "$3" ]; then`);
-        lines.push(`    wg set "$IFACE" peer "$1" allowed-ips "$3" endpoint "$2" persistent-keepalive 25 2>/dev/null || true`);
-        lines.push(`  else`);
-        lines.push(`    wg set "$IFACE" peer "$1" endpoint "$2" persistent-keepalive 25 2>/dev/null || true`);
-        lines.push(`  fi`);
-        lines.push(`}`);
         lines.push(`if [ -n "$FBPUB" ] && [ -n "$FBEP" ] && [ -n "$CONPUB" ]; then`);
         lines.push(`  NOW=$(date +%s)`);
         lines.push(`  HS=$(wg show "$IFACE" latest-handshakes 2>/dev/null | awk -v k="$CONPUB" '$1==k{print $2}')`);
         lines.push(`  HASFB=0; wg show "$IFACE" peers 2>/dev/null | grep -qx "$FBPUB" && HASFB=1`);
         lines.push(`  if [ "$HASFB" = "0" ]; then`);
         lines.push(`    if [ -z "$HS" ] || [ "$HS" = "0" ] || [ $((NOW-HS)) -gt 300 ]; then`);
-        lines.push(`      wg set "$IFACE" peer "$CONPUB" remove 2>/dev/null || true`);
+        lines.push(`      setpeer "$CONPUB" "$CONEP" "$CONIP/32"`);
         lines.push(`      setpeer "$FBPUB" "$FBEP" "$FBALLOW"`);
         lines.push(`      echo "$(date) 控制台失联，已切备用入口 $FBEP" >> /var/log/awa-peers.log 2>/dev/null || true`);
         lines.push(`    fi`);

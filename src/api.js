@@ -473,11 +473,15 @@ export async function peersForNode(nodeToken, hostHeader) {
       }
     }
 
+    // 备用入口（第二服务端）。必须排除「自己」：hub 节点如果把自己当备用入口，
+    // 会给自己下发一条指向自己公钥的 peer（allowed = 整段 mesh），自环黑洞 ——
+    // usa 那台上就出现过这种 peer。同时要求 hub 不是本机、且真的配了公网地址。
     const fb = db.prepare(`SELECT d.name, d.endpoint, d.wg_port, p.public_key
       FROM devices d JOIN wg_peers p ON p.device_id = d.id
       WHERE d.revoked_at IS NULL AND IFNULL(d.roles,'') LIKE '%hub%'
+        AND d.id != ?
         AND IFNULL(d.endpoint,'') != '' AND IFNULL(p.public_key,'') != ''
-      ORDER BY d.name LIMIT 1`).get();
+      ORDER BY d.name LIMIT 1`).get(self.id);
     return {
       self: {
         name: self.name,
