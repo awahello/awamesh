@@ -206,6 +206,11 @@ try {
   ok("采样里判定 hub 自身失联", /deadHubs\.set\(h\.id, h\.name\)/.test(apiSrc) && /age > 180/.test(apiSrc));
   ok("hub 连续 3 轮无握手才解绑", /miss >= 3[\s\S]{0,120}hub_id = NULL/.test(apiSrc));
 
+  // ---- 回归 42：只走 HTTP 的设备不能被算成「健康在线」（0.49.62）----
+  ok("概览单独统计仅 HTTP 的设备", /httpOnly: online\.filter\(d => d\.path === "http"\)\.length/.test(apiSrc));
+  ok("体检里单列隧道握手", /add\("tunnel", "隧道握手"/.test(apiSrc));
+  ok("设备页标出仅 HTTP 的设备", /台仅 HTTP（隧道未通）/.test(appjs));
+
   // ---- 回归 29：上游域名（应用按域名选模板）----
   ok("反代支持 upstreamHost", /opts\.upstreamHost/.test(fs.readFileSync("src/proxy.js", "utf8")));
   ok("sites 有 upstream_host 列", /ALTER TABLE sites ADD COLUMN upstream_host/.test(fs.readFileSync("src/db.js", "utf8")));

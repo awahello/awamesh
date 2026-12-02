@@ -69,7 +69,14 @@ function overview(devices) {
     (online.filter(d => d.latency_ms).length || 1);
 
   return {
-    devices: { total: devices.length, online: online.length, relay: relayPaths.length },
+    devices: {
+      total: devices.length,
+      online: online.length,
+      relay: relayPaths.length,
+      // 「在线」里有一部分只走了 HTTP 心跳、WireGuard 一次都没握上手 —— mesh 其实是断的。
+      // 单独数出来，面板才不会拿 6/6 在线掩盖「整片不通」（0.49.62）
+      httpOnly: online.filter(d => d.path === "http").length,
+    },
     directRatio,
     usedGb,
     tunnels: { total: own.length, ok: healthyTunnels, external: tunnels.length - own.length },
@@ -89,6 +96,11 @@ export function healthChecks(devices, req) {
   add("nodes", "节点",
     live.length === 0 ? "warn" : (online.length === live.length ? "ok" : (online.length ? "warn" : "bad")),
     `${online.length}/${live.length} 在线`);
+
+  // 只走 HTTP 的设备会显示「在线」，但隧道一次都没握上手 —— 必须单独提示，否则就是假健康
+  const httpOnly = online.filter(d => d.path === "http").length;
+  add("tunnel", "隧道握手", httpOnly === 0 ? "ok" : "warn",
+    httpOnly === 0 ? "在线设备都握上手了" : `${httpOnly} 台只有 HTTP 通（面板显示在线，实际 mesh 不通）`);
 
   let managed = false;
   try { managed = isManaged(); } catch { /* ignore */ }
@@ -770,7 +782,7 @@ export async function sampleConnections() {
       if (!deadHubs.has(b.hub_id)) continue;
       const miss = Number(b.hub_miss || 0) + 1;
       if (miss >= 3) {
-        db.prepare("UPDATE devices SET hub_id = NULL, hub_miss = 0 WHERE id = ?").run(b.id);
+        db.prepare("UPDATE devices SET hub_id = NULL, hub_miss = 0, hub_endpoint = NULL WHERE id = ?").run(b.id);
         addEvent("device", `${b.name} 的 hub（${deadHubs.get(b.hub_id)}）连续 3 轮无握手，已自动回落控制台`, b.id);
       } else {
         db.prepare("UPDATE devices SET hub_miss = ? WHERE id = ?").run(miss, b.id);
