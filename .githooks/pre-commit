@@ -1,0 +1,3 @@
+#!/bin/sh
+# 提交前密钥扫描（安装：git config core.hooksPath .githooks）
+exec sh "$(git rev-parse --show-toplevel)/scripts/secret-guard.sh"

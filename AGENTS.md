@@ -18,6 +18,8 @@
 | 给已有表加列：`CREATE TABLE` 与 `ALTER TABLE` 两处都写 | 老库不会重建表 |
 | 资源成对创建/清理 | 站点↔DNS/隧道、设备↔peer/token、中继↔frps |
 | 401 永不自毁 | 密钥轮换/旧命令会误触发，曾导致节点把自己删干净 |
+| **任何密钥/口令/数据库文件都不许进 git** | 仓库是公开的。`.diag/` 曾经把 `standby.sh`（含 AWA_SECRET、备用机 TOKEN）和 `awamesh.db` 提交进历史，删掉文件也没用——历史里还在。用 `scripts/secret-guard.sh` 做提交前扫描 |
+| 提交前跑 `sh scripts/secret-guard.sh` | 拦 AKIA/ghp_/sk-/私钥/URL 带口令/长 token 赋值；命中就拒绝提交 |
 | 动了 Host 头就必须同步补回响应体里的绝对地址 | 去端口的 Host 会让应用生成裸域名 URL，`:18080` 入口 CSS 502、图片被 ORB 拦（见 INCIDENTS 16.17） |
 | 改反代改写逻辑先想「非标准端口访问会怎样」 | 80/443 下一切正常，换端口才暴露；`ERR_BLOCKED_BY_ORB` 不是 CORS 问题 |
 
