@@ -980,7 +980,9 @@ async function viewRelays(main) {
             <div class="muted" style="font-size:12px">
               入口地址：<span class="mono">${esc(on.endpoint)}</span><br>
               中继侧 frps：${on.task ? "已下发任务到 " + esc(on.task.device) + "，60 秒内自动安装" : "这台不是设备兼任，请手动执行 frps（见下方命令）"}<br>
-              控制台侧 frpc：${on.client && on.client.running ? "已启动 ✅" : "未启动：" + esc((on.client && on.client.error) || "未知")}
+              控制台侧 frpc：${on.client && on.client.running ? "已启动 ✅"
+                : on.client && on.client.pending ? "后台启动中，几秒后去「设置 → 反向接入」看日志"
+                : "未启动：" + esc((on.client && on.client.error) || "未知")}
             </div>
             <div class="dim" style="font-size:11px;margin-top:10px">③ 然后把 Endpoint 改成 <span class="mono">${esc(on.endpoint)}</span>（设置 → WireGuard 服务端），节点同步一次即可</div>
             <div class="modal-actions">
@@ -2273,6 +2275,7 @@ async function viewSettings(main) {
   const cf = await api("/api/cf/profile").catch(() => ({ enabled: false, tokenSet: false, account: "" }));
   const ts = await api("/api/ts/profile").catch(() => ({ enabled: false, hint: "", loginServer: "" }));
   const upd = await api("/api/update/check").catch(() => null);
+  const upg = await api("/api/update/status").catch(() => null);
   const ha = await api("/api/standby").catch(() => null);
   const p2d = await api("/api/p2p/direct").catch(() => ({ enabled: false }));
   const ptOpts = await api("/api/panel/tunnel/options").catch(() => ({ tunnels: [], current: "" }));
@@ -2357,15 +2360,23 @@ async function viewSettings(main) {
         <div class="rows" style="margin-bottom:10px">
           <div class="row" style="grid-template-columns:1fr 1.4fr"><div class="dim">当前版本</div><div class="mono">${esc(S.version)}</div></div>
           <div class="row" style="grid-template-columns:1fr 1.4fr"><div class="dim">最新版本</div><div class="mono">${upd && upd.latest ? esc(upd.latest) : "查询不到（可能没外网）"}</div></div>
+          <div class="row" style="grid-template-columns:1fr 1.4fr"><div class="dim">升级代理</div><div>${upg && upg.agentReady ? `<span class="tag ok">已就绪</span>` : `<span class="tag warn">未安装</span>`}${upg && upg.pending ? ` <span class="tag warn">已排队 ${Math.max(0, Math.round((Date.now() - upg.pending.at) / 1000))}s</span>` : ""}</div></div>
         </div>
-        <p class="dim" style="font-size:11px;margin:0 0 8px">
-          升级用这一条命令（以后都一样，不用记版本号）：在服务器上执行
-        </p>
-        <div class="code">${esc((upd && upd.command) || "curl -fsSL https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh | sh")}</div>
-        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-          <button class="btn primary" id="copyUpgrade">复制升级命令</button>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin:0 0 10px;cursor:pointer">
+          <input type="checkbox" id="autoUpgrade" ${upg && upg.auto ? "checked" : ""} ${upg && upg.agentReady ? "" : "disabled"}>
+          自动升级（有新版本就自己排队，每 30 分钟检查一次）
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn primary" id="doUpgrade" ${upg && upg.agentReady ? "" : "disabled"}>一键升级</button>
+          <button class="btn" id="copyUpgrade">复制命令行升级</button>
           <a class="btn" href="${esc((upd && upd.docs) || "https://github.com/awahello/awamesh")}" target="_blank" rel="noopener noreferrer">版本历史</a>
         </div>
+        ${upg && !upg.agentReady ? `
+          <p class="dim" style="font-size:11px;margin:12px 0 6px">第一次要先在服务器上装一次升级代理（只装一次，之后网页点按钮就能升）：</p>
+          <div class="code">${esc(upg.agentCmd || "")}</div>
+          <div style="margin-top:8px"><button class="btn sm" id="copyAgent">复制安装命令</button></div>` : ""}
+        ${upg && upg.log ? `<p class="dim" style="font-size:11px;margin:12px 0 6px">最近一次升级日志：</p><div class="code block" style="max-height:150px">${esc(upg.log)}</div>` : ""}
+        <div id="updOut"></div>
       </div>
 
       <div class="card">
@@ -2759,6 +2770,38 @@ async function viewSettings(main) {
     const cmd = "curl -fsSL https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh | sh";
     try { await navigator.clipboard.writeText(cmd); toast("已复制，在服务器上执行即可"); }
     catch { toast("复制失败，请手动选择", true); }
+  };
+
+  const copyAgent = main.querySelector("#copyAgent");
+  if (copyAgent) copyAgent.onclick = async () => {
+    try { await navigator.clipboard.writeText(upg.agentCmd || ""); toast("已复制，在服务器上以 root 执行一次"); }
+    catch { toast("复制失败，请手动选择", true); }
+  };
+
+  const doUp = main.querySelector("#doUpgrade");
+  if (doUp) doUp.onclick = async () => {
+    if (!confirm(`现在升级到 ${(upd && upd.latest) || "最新版"}？\n\n容器会在 1~2 分钟内重建，页面会短暂断开，之后自动刷新。`)) return;
+    const out = main.querySelector("#updOut");
+    try {
+      await api("/api/update/apply", { method: "POST", body: "{}" });
+      if (out) out.innerHTML = `<p class="dim" style="font-size:11px;margin-top:10px">已排队，宿主机最多 60 秒内开始拉镜像。升级完成后页面会自动刷新，别关标签页。</p>`;
+      const v0 = S.version;
+      for (let i = 0; i < 80; i++) {
+        await new Promise(r => setTimeout(r, 3000));
+        const h = await fetch("/api/health").then(r => r.json()).catch(() => null);
+        if (h && h.version && h.version !== v0) { toast(`已升级到 ${h.version}`); location.reload(); return; }
+        if (out) out.innerHTML = `<p class="dim" style="font-size:11px;margin-top:10px">升级中…已等待 ${i * 3 + 3}s（日志：data/upgrade.log）</p>`;
+      }
+      toast("还没升完，稍后刷新看看；失败原因看 data/upgrade.log", true);
+    } catch (e) { toast(e.message, true); }
+  };
+
+  const autoUp = main.querySelector("#autoUpgrade");
+  if (autoUp) autoUp.onchange = async () => {
+    try {
+      await api("/api/update/auto", { method: "POST", body: JSON.stringify({ enabled: autoUp.checked }) });
+      toast(autoUp.checked ? "已开启自动升级" : "已关闭自动升级");
+    } catch (e) { autoUp.checked = !autoUp.checked; toast(e.message, true); }
   };
   const ud = main.querySelector("#undemote");
   if (ud) ud.onclick = async () => {

@@ -8,7 +8,7 @@ import { startConnector, stopConnector, connectorStatus } from "./connector.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cfg, log } from "./config.js";
-import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, effectiveEndpoint, ensureForwarding, standbyApi, standbyScript, ddnsRun, standbyKeyOk, isStandbyInstance } from "./api.js";
+import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, effectiveEndpoint, ensureForwarding, standbyApi, standbyScript, ddnsRun, standbyKeyOk, isStandbyInstance, autoUpgradeTick } from "./api.js";
 import { pruneSamples } from "./db.js";
 import { startProxy, probeSites } from "./proxy.js";
 import { seedIfEmpty, pruneEvents, addEvent, demoHeartbeat, clearDemo } from "./db.js";
@@ -1268,6 +1268,9 @@ server.listen(cfg.port, cfg.host, () => {
   }
   setTimeout(autoBackupOnce, 30_000).unref();
   setInterval(autoBackupOnce, 24 * 3600_000).unref();
+  // 自动升级：勾了「自动升级」才会真的排队；没装宿主代理时这个 tick 直接返回
+  setTimeout(() => { autoUpgradeTick().catch(() => {}); }, 120_000).unref();
+  setInterval(() => { autoUpgradeTick().catch(() => {}); }, 30 * 60_000).unref();
   probeRelays().catch(() => {});
   // 每 60 秒探活一次「面板发布」的服务：主备策略靠它自动切换
   setInterval(() => { probeTunnels().catch(() => {}); }, 60_000).unref();

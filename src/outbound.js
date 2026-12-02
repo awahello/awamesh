@@ -66,8 +66,20 @@ async function frpcBin() {
   }
   const arch = process.arch === "arm64" ? "arm64" : "amd64";
   const ver = "0.61.1";
-  const url = `https://github.com/fatedier/frp/releases/download/v${ver}/frp_${ver}_linux_${arch}.tar.gz`;
-  const r = await fetch(url);
+  const url = process.env.AWA_FRP_URL
+    || `https://github.com/fatedier/frp/releases/download/v${ver}/frp_${ver}_linux_${arch}.tar.gz`;
+  // 必须带超时：国内机器拉 GitHub release 会一直挂着，调用方（/api/relays/:id/onboard）
+  // 跟着卡死，前端弹窗永远不出现 —— 表现就是「一键接入点了没反应」。
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 20000);
+  let r;
+  try {
+    r = await fetch(url, { signal: ac.signal });
+  } catch (e) {
+    throw new Error(`下载 frp 失败：${e.name === "AbortError" ? "20 秒超时（GitHub 不通，可设 AWA_FRP_URL 指向镜像）" : e.message}`);
+  } finally {
+    clearTimeout(timer);
+  }
   if (!r.ok) throw new Error(`下载 frp 失败：HTTP ${r.status}`);
   fs.writeFileSync("/tmp/frp-dl.tgz", Buffer.from(await r.arrayBuffer()));
   fs.mkdirSync("/data/bin", { recursive: true });

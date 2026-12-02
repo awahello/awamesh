@@ -1996,6 +1996,70 @@ export async function updateCheck() {
 }
 
 
+/* ---------------- 一键升级 / 自动升级 ----------------
+ * 容器不能自己重建自己，所以真正的升级动作交给宿主机上的一个 systemd timer：
+ *   网页点「一键升级」→ 写 /data/upgrade.request
+ *   宿主机 awa-upgrade.timer 每分钟看一眼 → 有请求就跑 upgrade.sh
+ * 好处：不用把 docker.sock 挂进容器（那等于把 root 交出去），也不用记命令。
+ */
+
+const AGENT_MARK = () => `${cfg.dataDir}/.upgrade-agent`;
+const AGENT_REQ = () => `${cfg.dataDir}/upgrade.request`;
+const AGENT_LOG = () => `${cfg.dataDir}/upgrade.log`;
+
+export const UPGRADE_AGENT_CMD =
+  "curl -fsSL https://raw.githubusercontent.com/awahello/awamesh/main/scripts/awa-upgrade-agent.sh | sh -s -- --dir /opt/awamesh";
+
+function readJsonFile(p) {
+  try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; }
+}
+
+export function upgradeStatus() {
+  const pending = readJsonFile(AGENT_REQ());
+  let log = "";
+  try {
+    log = fs.readFileSync(AGENT_LOG(), "utf8").trimEnd().split("\n").slice(-12).join("\n");
+  } catch { /* 还没跑过 */ }
+  return {
+    version: cfg.version,
+    agentReady: fs.existsSync(AGENT_MARK()),
+    agentCmd: UPGRADE_AGENT_CMD,
+    auto: setting("auto_upgrade") === "1",
+    pending: pending ? { at: pending.at, by: pending.by, from: pending.from } : null,
+    log,
+  };
+}
+
+export function requestUpgrade(by = "manual") {
+  if (!fs.existsSync(AGENT_MARK())) {
+    throw new Error("宿主机还没装升级代理：把「安装升级代理」那条命令在服务器上执行一次（只需一次）");
+  }
+  const cur = readJsonFile(AGENT_REQ());
+  if (cur && Date.now() - Number(cur.at || 0) < 15 * 60_000) {
+    throw new Error("已经有一个升级在排队或执行中，等它跑完（1~2 分钟）再点");
+  }
+  const payload = { at: Date.now(), by, from: cfg.version };
+  fs.writeFileSync(AGENT_REQ(), JSON.stringify(payload));
+  addEvent("settings", `已排队升级（${by === "auto" ? "自动" : "手动"}）：${cfg.version} → 最新版`);
+  return payload;
+}
+
+/** 自动升级：每 30 分钟看一次，有新版本就排队（同一版本 6 小时内只排一次，防抖动） */
+export async function autoUpgradeTick() {
+  if (setting("auto_upgrade") !== "1") return;
+  if (!fs.existsSync(AGENT_MARK())) return;
+  if (readJsonFile(AGENT_REQ())) return;
+  const u = await updateCheck();
+  if (!u.outdated) return;
+  const last = Number(setting("auto_upgrade_at") || 0);
+  if (last && Date.now() - last < 6 * 3600_000) return;
+  try {
+    requestUpgrade("auto");
+    setting("auto_upgrade_at", String(Date.now()));
+  } catch { /* 排队失败不打扰用户 */ }
+}
+
+
 /** 导出配置：设备、对端、中继、隧道、接入密钥、设置（不含后端口令） */
 export function exportBundle() {
   const pick = (t) => db.prepare(`SELECT * FROM ${t}`).all();
@@ -4060,6 +4124,21 @@ export async function api(req, res, url, body) {
     return updateCheck();
   }
 
+  if (url.pathname === "/api/update/status" && method === "GET") {
+    return upgradeStatus();
+  }
+
+  if (url.pathname === "/api/update/apply" && method === "POST") {
+    return { ok: true, request: requestUpgrade("manual") };
+  }
+
+  if (url.pathname === "/api/update/auto" && method === "POST") {
+    const on = body?.enabled === true || body?.enabled === "1";
+    setting("auto_upgrade", on ? "1" : "0");
+    addEvent("settings", on ? "已开启自动升级（有新版本自动排队）" : "已关闭自动升级");
+    return { ok: true, auto: on };
+  }
+
   if (url.pathname === "/api/settings/public-url" && method === "POST") {
     const v = String(body?.url || "").trim().replace(/\/+$/, "");
     if (v && !/^https?:\/\/[^\s]+$/.test(v)) throw new Error("要写成 https://域名（不要带路径）");
@@ -4874,11 +4953,17 @@ ingress:
         db.prepare("UPDATE relays SET frps_task_id = ? WHERE id = ?").run(task.id, row.id);
       }
 
-      // ③ 控制台侧 frpc
-      let client = null;
-      try {
-        client = await startFrpc({ serverAddr: host, serverPort: 7000, token, wgPort: borrowPort, panelPort: Number(body?.panelPort) || 18443 });
-      } catch (e) { client = { running: false, error: e.message }; }
+      // ③ 控制台侧 frpc —— 这里绝对不能 await。
+      //    frpc 二进制不在时会去 GitHub 下 10MB，国内机器经常挂到超时，
+      //    整个 /onboard 请求跟着卡住，前端连弹窗都出不来（=「一键接入没效果」）。
+      //    改成同步返回状态、启动丢后台，前端刷新一次就能看到真实结果。
+      const cur = frpcStatus();
+      let client = { running: cur.running, pending: !cur.running };
+      if (!cur.running) {
+        startFrpc({ serverAddr: host, serverPort: 7000, token, wgPort: borrowPort, panelPort: Number(body?.panelPort) || 18443 })
+          .then((c) => addEvent("relay", `frpc 已连向 ${c.serverAddr}:${c.serverPort}`, row.device_id || ""))
+          .catch((e) => addEvent("relay", `frpc 启动失败：${e.message}`, row.device_id || ""));
+      }
 
       addEvent("relay", `一键接入 ${row.name}：DERP + WG 入口 ${host}:${borrowPort}`, row.device_id || "");
       return { relay: row.name, command, task, client, endpoint: `${host}:${borrowPort}` };

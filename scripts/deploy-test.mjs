@@ -94,6 +94,10 @@ try {
   r = await call("/api/update/check");
   check("升级检查接口可用", r.status === 200 && !!r.body.current && r.body.command.includes("upgrade.sh"), r.text.slice(0, 120));
 
+  r = await call("/api/update/status");
+  check("升级状态接口可用", r.status === 200 && typeof r.body.agentReady === "boolean" && !!r.body.agentCmd, r.text.slice(0, 120));
+  check("没装升级代理时一键升级给可读错误", (await call("/api/update/apply", { method: "POST", body: "{}" })).status >= 400 || r.body.agentReady, "未拦截");
+
   r = await call("/api/backup/export");
   check("可导出配置", r.status === 200 && r.body.app === "awamesh" && Array.isArray(r.body.devices), r.text.slice(0, 100));
   check("导出不含后端口令", r.status === 200 && !JSON.stringify(r.body.settings || {}).includes("admin_credential"), "settings 里出现了凭据字段");

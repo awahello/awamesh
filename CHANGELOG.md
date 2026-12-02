@@ -2,6 +2,14 @@
 
 本项目遵循语义化版本；`0.x` 阶段内部结构可能调整，升级前请备份 `data/`。
 
+## 0.49.67
+- 「版本与升级」改成真的能点：新增**一键升级**和**自动升级**勾选框，不用再复制命令。
+  容器不能重建自己，所以升级动作放在宿主的一个 systemd timer 里（`scripts/awa-upgrade-agent.sh` 装一次）：
+  网页写 `data/upgrade.request` → 宿主每分钟看到就跑 `upgrade.sh` → 页面轮询 `/api/health`，版本变了自动刷新。
+  刻意**不挂** `/var/run/docker.sock`：那等于把宿主 root 交给容器。
+- 顺手修「一键接入」点了没反应：`/api/relays/:id/onboard` 里 `await startFrpc()` 会卡在从 GitHub 下 frp
+  （`fetch` 没有超时），整个请求 pending，前端连弹窗都出不来。改成同步返回 + 后台启动，下载加 20 秒超时。
+
 ## 0.49.66
 - 设备「配置」弹层新增「出口地址」输入框（之前只有「重置出口地址」，没法人工纠正）。
   动态 IP 的机器填 DDNS 域名，例如 `xxx.akkdiy.cn:51820`；留空表示仍由节点自报。
