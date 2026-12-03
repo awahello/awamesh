@@ -23,8 +23,11 @@ const port = 19600 + Math.floor(Math.random() * 300);
 const base = `http://127.0.0.1:${port}`;
 const child = spawn(process.execPath, ["--no-warnings", "src/server.js"], {
   env: { ...process.env, AWA_PORT: String(port), AWA_HOST: "127.0.0.1", AWA_DATA_DIR: dir, AWA_BACKEND: "mock", AWA_DEMO: "1" },
-  stdio: ["ignore", "ignore", "ignore"],
+  stdio: ["ignore", "ignore", "pipe"],
 });
+let errBuf = "";
+child.stderr.on("data", (d) => { errBuf += String(d); if (errBuf.length > 20000) errBuf = errBuf.slice(-20000); });
+child.on("exit", (code) => { if (code) process.stderr.write(`[server exit ${code}]\n${errBuf.slice(-1500)}\n`); });
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 let cookie = "";
@@ -42,10 +45,14 @@ let dead = false;
 child.on("exit", () => { dead = true; });
 
 try {
+  let up = false;
   for (let i = 0; i < 60; i++) {
-    try { const r = await fetch(base + "/api/health"); if (r.ok) break; } catch { /* wait */ }
+    if (dead) break;
+    try { const r = await fetch(base + "/api/health"); if (r.ok) { up = true; break; } } catch { /* wait */ }
     await sleep(300);
   }
+  // 服务起不来（端口被占 / 启动就崩）时直接说清楚，别把后面的失败当接口问题
+  if (!up) { console.log("✗ 服务没起来（端口冲突或启动崩溃）"); process.exitCode = 2; throw new Error("skip"); }
   const cred = fs.readFileSync(path.join(dir, "initial-admin.txt"), "utf8").split("\n")[1].trim();
   const lg = await call("/api/login", { method: "POST", body: JSON.stringify({ secret: cred }) });
   if (lg.status !== 200) throw new Error("登录失败：" + lg.text.slice(0, 80));
