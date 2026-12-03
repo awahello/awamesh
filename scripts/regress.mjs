@@ -316,7 +316,7 @@ try {
   // ---- 回归 36：主备高可用（B 方案）+ DDNS ----
   const ov = await req("/api/overview");
   ok("概览带全功能体检", ov.status === 200 && Array.isArray(ov.body.checks) && ov.body.checks.length >= 10, ov.text.slice(0, 120));
-  ok("体检覆盖 Tailscale 与内网发布", (ov.body.checks || []).some(c => c.key === "tailscale") && (ov.body.checks || []).some(c => c.key === "lan"));
+  ok("体检覆盖内网发布与网段冲突", (ov.body.checks || []).some(c => c.key === "lan") && (ov.body.checks || []).some(c => c.key === "routes"));
   ok("体检检查 Endpoint 是否域名化", (ov.body.checks || []).some(c => c.key === "endpoint"));
 
   const tr = await req("/api/traffic");

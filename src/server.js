@@ -8,7 +8,7 @@ import { startConnector, stopConnector, connectorStatus } from "./connector.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cfg, log } from "./config.js";
-import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, deployTailscale, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, effectiveEndpoint, ensureForwarding, standbyApi, standbyScript, ddnsRun, standbyKeyOk, isStandbyInstance, autoUpgradeTick } from "./api.js";
+import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, effectiveEndpoint, ensureForwarding, standbyApi, standbyScript, ddnsRun, standbyKeyOk, isStandbyInstance, autoUpgradeTick } from "./api.js";
 import { pruneSamples } from "./db.js";
 import { startProxy, probeSites } from "./proxy.js";
 import { seedIfEmpty, pruneEvents, addEvent, demoHeartbeat, clearDemo } from "./db.js";
@@ -706,16 +706,6 @@ const server = http.createServer(async (req, res) => {
       return res.end(body);
     }
 
-    if (p === "/api/deploy/ts" && req.method === "GET") {
-      const token = url.searchParams.get("token") || "";
-      const r = deployTailscale(token);
-      const out = r.authkey
-        ? `TS_AUTHKEY='${r.authkey}'\nTS_LOGIN='${r.loginServer}'\nTS_HOST='${r.hostname}'\n`
-        : "";
-      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
-      return res.end(out);
-    }
-
     const dpWin = p.match(/^\/dp\/((?:dp_|nt_)[a-z0-9]{8,})\/windows$/i);
     if (dpWin && req.method === "GET") {
       const tpl = fs.readFileSync(new URL("./assets/deploy.ps1", import.meta.url), "utf8");
@@ -1073,7 +1063,6 @@ function peersInner() {
     "  PUBIP=\"$(\"$WGET\" -q -O - --timeout=5 -4 https://api.ipify.org 2>/dev/null || true)\"",
     "fi",
     "",
-    "TSIP=\"$(tailscale ip -4 2>/dev/null | head -1 || true)\"",
     "",
     "# 内网网段：本机地址推导（排除 mesh、链路本地、容器网桥、wg/tun）",
     "LAN=\"$(\"$IPBIN\" -4 -o addr show scope global 2>/dev/null \\",

@@ -75,10 +75,11 @@ try {
   r = await call(`/api/devices/${id}/publish`, { method: "POST", body: JSON.stringify({ hostname: "bad", port: 99999 }) });
   check("发布参数校验", r.status >= 400, r.status);
 
+  // Tailscale 兜底已整体移除（0.49.74）：接口必须不存在，避免还有人以为能用
   r = await call("/api/ts/profile");
-  check("兜底通道默认未配置", r.status === 200 && r.body.enabled === false, r.text.slice(0, 80));
+  check("Tailscale 兜底接口已移除", r.status === 404, r.status + " " + r.text.slice(0, 60));
   r = await call("/api/ts/profile", { method: "POST", body: JSON.stringify({ authkey: "not-a-key" }) });
-  check("错误 authkey 被拒", r.status >= 400, r.status);
+  check("旧的 tailscale 接口不再接受写入", r.status >= 400, r.status);
 
   r = await call("/api/security/credential", { method: "POST", body: JSON.stringify({ old: "wrong-" + Date.now(), next: "abcdefghijkl" }) });
   check("改口令需校验旧口令", r.status === 401, r.status);

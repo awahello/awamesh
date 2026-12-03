@@ -135,9 +135,9 @@ awamesh 自己就是 WireGuard 服务端：密钥、地址、对端全部由控�
 
 - `Endpoint 是内网地址，外部节点连不上` → 填映射后的公网地址，别填 `192.168.x`
 - `部署端没托管 awa0` → compose 补 `cap_add: [NET_ADMIN, SYS_MODULE]` 后 `--force-recreate`
-- `还没填 Endpoint` → 会列出三条路：自动推导 / 用有公网的中继机 / 开 Tailscale 兜底
+- `还没填 Endpoint` → 会列出两条路：自动推导 / 用有公网的中继机
 
-**没公网也能跑**：节点主动出站连控制台，映射照样建立；跨节点流量经控制台转发（内置中转）。UDP 走不通就落到 Tailscale（443）。
+**没公网也能跑**：节点主动出站连控制台，映射照样建立；跨节点流量经控制台转发（内置中转）。UDP 被彻底封死时，加一台中继机走 443。
 
 ### Cloudflare 测试连接显示「0 个账户」？
 
@@ -455,27 +455,20 @@ docker run -d --name cf-awamesh --restart unless-stopped \
 
 面板「添加隧道 → 发布到 Cloudflare」成功后，会直接把上面两种写法的**完整内容**给你，复制即可。
 
-## 兜底：UDP 被封时用 Tailscale
+## 兜底：UDP 被封怎么办
 
-WireGuard 走 UDP。公司网络、酒店、校园网经常只放行 443/TCP，这时隧道建不起来。三层兜底：
+WireGuard 走 UDP。公司网络、酒店、校园网经常只放行 443/TCP，这时隧道建不起来。现在的两层：
 
 | 层 | 用什么 | 前提 |
 |---|---|---|
 | L1 | WireGuard 直连 | 出站 UDP 51820 放行（多数网络） |
-| L2 | 自建 DERP 中继（443/18444） | 一台有公网的 VPS |
-| L3 | **Tailscale / Headscale** | 一个 authkey |
+| L2 | 自建 DERP 中继（443 / 18444） | 一台有公网的 VPS，`一键接入`即可 |
 
-L3 的配置在「设置 → 兜底通道 · Tailscale」：填 authkey（`tskey-auth-…`，生成时勾 reusable），自建 Headscale 再填 Login Server。
+> **Tailscale 兜底已在 0.49.74 移除**。原因是它在国内基本不可用：`controlplane.tailscale.com`
+> 经常连不上，`up` 会一直等；而且它和 awamesh 的星型拓扑职责重叠 —— 真的 UDP 走不通，
+> 用中继节点的 443 入口（L2）更直接，也少一个外部依赖。
 
-填了之后，节点部署脚本会这样跑：
-
-```
-先起 WireGuard → 等 20 秒握手
-  ├ 握上了：正常，不做任何多余动作
-  └ 没握上：自动装 tailscale、用控制台给的 authkey 加入网络，走 443 的 DERP
-```
-
-authkey 只在节点接入那一刻下发，不写进节点上的任何配置文件；想停就在面板点「关闭兜底」。
+L2 的做法：中继页「添加中继」→ 填一台 VPS 的地址 → 「一键接入」生成 derper 安装命令 → 在那台机器上以 root 执行。之后节点会把 443/18444 当备用入口。
 
 ## 安全
 
@@ -490,7 +483,7 @@ authkey 只在节点接入那一刻下发，不写进节点上的任何配置文
 | 响应头 | CSP（禁内联脚本）、`X-Frame-Options: DENY`、`nosniff`、`Referrer-Policy: no-referrer` |
 | 接口限流 | 面板 API 每 IP 每分钟 600 次；`/api/join` 每 IP 每分钟 20 次 |
 | 节点凭据 | 一次性接入密钥（哈希存库、用完即废）；部署凭据可重生成、可吊销 |
-| 敏感配置 | Cloudflare Token / Tailscale authkey 用 AES-256-GCM 加密落库，密钥来自 `AWA_SECRET` |
+| 敏感配置 | Cloudflare Token / 后端口令用 AES-256-GCM 加密落库，密钥来自 `AWA_SECRET` |
 | 私钥 | 控制台不存节点私钥（自助加入的节点私钥只在本机）；服务端私钥落在 `data/wg-server.key`（600） |
 | 审计 | 登录成败、改口令、加删设备/中继/隧道、发布、角色变更全部进事件表 |
 
@@ -509,7 +502,7 @@ authkey 只在节点接入那一刻下发，不写进节点上的任何配置文
 sed -i "s/AWA_SECRET=.*/AWA_SECRET=$(head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n')/" docker-compose.yml
 ```
 
-> 换 `AWA_SECRET` 会让已加密的 Cloudflare Token / Tailscale authkey 解不开，换完重填一次。
+> 换 `AWA_SECRET` 会让已加密的 Cloudflare Token 解不开，换完重填一次。
 
 ## 教程二：中继（默认已有内置中转）
 
@@ -580,7 +573,7 @@ ingress:
   - service: http_status:404
 ```
 
-`cloudflared` 会自动热加载。**注意**：cloudflared 跑在 Docker 里时默认看不到 `10.88.0.0/24` —— 用 `network_mode: host`，或在容器里加一条指向 wg/tailscale 接口的静态路由。
+`cloudflared` 会自动热加载。**注意**：cloudflared 跑在 Docker 里时默认看不到 `10.88.0.0/24` —— 用 `network_mode: host`，或在容器里加一条指向 `awa0` 接口的静态路由。
 
 ---
 
@@ -661,7 +654,7 @@ curl -fsSL https://raw.githubusercontent.com/awahello/awamesh/main/install.sh | 
 
 | 操作 | 说明 |
 |---|---|
-| 导出配置（.json） | 下载 `awamesh-backup-YYYYMMDD.json`；**不含后端口令**，敏感字段（CF Token / Tailscale authkey / 服务端私钥）用 `AWA_SECRET` 加密 |
+| 导出配置（.json） | 下载 `awamesh-backup-YYYYMMDD.json`；**不含后端口令**，敏感字段（CF Token / 服务端私钥）用 `AWA_SECRET` 加密 |
 | 导入 · 覆盖 | 用备份里同类数据替换当前数据（换机器时选这个） |
 | 导入 · 只补不覆盖 | 保留现有、只补缺失（合并多份备份时用） |
 

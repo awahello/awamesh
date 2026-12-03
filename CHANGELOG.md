@@ -2,6 +2,16 @@
 
 本项目遵循语义化版本；`0.x` 阶段内部结构可能调整，升级前请备份 `data/`。
 
+## 0.49.74
+- **整块移除 Tailscale 兜底**。理由：`controlplane.tailscale.com` 在国内基本连不上，`tailscale up` 会一直挂着；
+  而且它和星型拓扑职责重叠 —— 真 UDP 走不通，用中继节点的 443 入口（derper）更直接。
+  删掉的东西：`src/outbound.js` 的 tailscaled 段、`/api/ts/*`、`/api/outbound/ts`、`/api/devices/:id/ts-command`、
+  `/api/devices/:id/via-ts`、`/api/deploy/ts`、设置页「兜底通道」卡片、控制台「方案 C」、设备页 TS 标签与回连开关、
+  `deploy.sh` 里 20 秒没握手就装 tailscale 的整段逻辑、镜像里的 `tailscale` 包（镜像小了约 30MB 解压后）。
+  **保留**中继镜像里的 `derper` —— 那是 DERP 中继功能，和兜底无关。
+  数据库里的 `ts_ip / via_ts` 列不删（老数据留着不动，读的地方都已失效）。
+- 安全测试改成断言「旧的 tailscale 接口必须 404」，防止有人以为还能用。
+
 ## 0.49.73
 - 源站支持域名这件事写进界面：输入框提示改成 `10.0.0.9:8080 / nas.lan:5000 / https://app.example.com`。
   反代里本来就有 30 秒 TTL 的 DNS 缓存和 `rejectUnauthorized:false`，域名一直能用，只是没人说。

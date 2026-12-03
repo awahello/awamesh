@@ -66,7 +66,6 @@ elif [ -n "$WGET" ]; then
   PUBIP="$("$WGET" -q -O - --timeout=5 -4 https://api.ipify.org 2>/dev/null || true)"
 fi
 
-TSIP="$(tailscale ip -4 2>/dev/null | head -1 || true)"
 
 # 内网网段：本机地址推导（排除 mesh、链路本地、容器网桥、wg/tun）
 LAN="$("$IPBIN" -4 -o addr show scope global 2>/dev/null \

@@ -11,7 +11,7 @@ import { secretSetting, saveSecretSetting, seal, open as unseal } from "./secret
 import { startConnector, connectorStatus } from "./connector.js";
 import { listSites, probeSites, proxyStatus, parseTargets, pickTarget, startProxy, stopProxy, setRewriteInternal, setForceHttps, setKeepHost, setCompatMode, healthOf } from "./proxy.js";
 import { startFrps, stopFrps, frpsStatus, frpcTemplate } from "./frps.js";
-import { startFrpc, stopFrpc, frpcStatus, startTailscaled, stopTailscaled, tailscaleStatus, tailscaleUp } from "./outbound.js";
+import { startFrpc, stopFrpc, frpcStatus } from "./outbound.js";
 
 const r = (n, d = 0) => Math.round(n * 10 ** d) / 10 ** d;
 
@@ -110,7 +110,7 @@ export function healthChecks(devices, req) {
   add("wg", "控制台 WireGuard", managed && setting("wg_server_pub") ? "ok" : "warn",
     managed ? (setting("wg_server_pub") ? "接口已托管，可作为默认服务端" : "密钥还没生成") : "未托管（只跑面板）");
 
-  // 中继分两类：DERP（Tailscale 兜底）与 frp 接入入口；内置中继就是控制台自己，不算「外部入口」
+  // 中继分两类：DERP（给节点做 443 兜底入口）与 frp 接入入口；内置中继就是控制台自己，不算「外部入口」
   const relays = db.prepare("SELECT * FROM relays WHERE enabled = 1").all();
   const ext = relays.filter(r => r.id !== "r_builtin" && r.kind !== "builtin");
   const derp = ext.filter(r => (r.kind || "derp") === "derp");
@@ -179,10 +179,6 @@ export function healthChecks(devices, req) {
     dd.enabled ? (dd.ip ? `已更新到 ${dd.ip}` : "已开启，但还没成功取到公网 IP") : "未开启");
 
   const pubCount = db.prepare("SELECT COUNT(*) c FROM tunnels WHERE source = 'awamesh'").get().c;
-  const tsOn = !!secretSetting("ts_authkey", process.env.AWA_TS_AUTHKEY || "");
-  add("tailscale", "Tailscale 兜底", tsOn ? "ok" : "off",
-    tsOn ? "已配置：UDP 被封时走 DERP" : "未配置（可选，UDP 被封时的兜底通道）");
-
   const lanCount = db.prepare("SELECT COUNT(*) c FROM devices WHERE revoked_at IS NULL AND IFNULL(lan_cidr,'') != ''").get().c;
   add("lan", "内网发布", lanCount ? "ok" : "off",
     lanCount ? `${lanCount} 个内网网段已发布到 mesh` : "未发布（可选，用于访问节点后面的 LAN）");
@@ -649,7 +645,6 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
     db.prepare("UPDATE devices SET lan_ip = ? WHERE id = ?").run(v || null, self.id);
   }
 
-  // Tailscale 地址单独记录，用于在面板上显示兜底状态
   if (tsIp !== undefined) {
     const v = String(tsIp || "").trim().slice(0, 60);
     db.prepare("UPDATE devices SET ts_ip = ?, ts_at = ? WHERE id = ?").run(v || null, v ? now() : null, self.id);
@@ -682,7 +677,7 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
   const mismatch = !!learned && h(learned) !== h(epFull);
   let effective = mismatch ? learned : epFull;
 
-  // 没有公网 / 不能开端口：走 Tailscale 回连（只有控制台需要能到它，其它节点经控制台转发）
+  // 没有公网 / 不能开端口：经控制台转发（节点只需要能到控制台）
   if (self.via_ts && self.ts_ip) {
     effective = `${self.ts_ip}:51820`;
   }
@@ -775,7 +770,7 @@ export async function sampleConnections() {
   for (const r of rows) {
     const p = dump.find(x => x.publicKey === r.public_key);
     if (!p) continue;
-    const path = r.via_ts ? "tailscale" : (p.endpoint && r.endpoint && p.endpoint.split(":")[0] === r.endpoint.split(":")[0] ? "direct" : "relay");
+    const path = (p.endpoint && r.endpoint && p.endpoint.split(":")[0] === r.endpoint.split(":")[0] ? "direct" : "relay");
     db.prepare("INSERT INTO conn_samples(device_id, at, endpoint, handshake, rx, tx, path) VALUES(?,?,?,?,?,?,?)")
       .run(r.id, t, p.endpoint || "", p.handshake || 0, p.rx || 0, p.tx || 0, path);
     n++;
@@ -903,10 +898,9 @@ export async function trafficSnapshot(hostHeader = "") {
     const hitAge = d.last_hit ? t - d.last_hit : null;
     const online = (age !== null && age < 180) || (hitAge !== null && hitAge < 180);
 
-    // 方式判定：Tailscale 兜底 > 中继入口 > 直连（endpoint 不是控制台）> 经控制台
+    // 方式判定：中继入口 > 直连（endpoint 不是控制台）> 经控制台
     let method = "经控制台", via = "控制台 Hub", up = "hub";
-    if (d.via_ts) { method = "Tailscale"; via = "DERP 兜底"; up = "derp"; }
-    else {
+    {
       const r = relayHosts.find(x => x.host && x.host === host);
       const isHubEp = !!host && hubHosts.has(host);
       if (r && r.ready) { method = "中继"; via = r.name; up = "relay"; }
@@ -920,8 +914,7 @@ export async function trafficSnapshot(hostHeader = "") {
     try { rttMap = JSON.parse(d.hub_rtt || "{}"); } catch { /* ignore */ }
     const consoleRtt = Number(rttMap.console || 0) || null;
 
-    const health = d.via_ts ? "Tailscale"
-      : (online ? (age !== null && age < 180 ? "在线" : "心跳在线") : "离线");
+    const health = online ? (age !== null && age < 180 ? "在线" : "心跳在线") : "离线";
 
     return {
       id: d.id, name: d.name, role: roleOf(d),
@@ -941,7 +934,6 @@ export async function trafficSnapshot(hostHeader = "") {
       const direct = from.up === "direct" && to.up === "direct";
       const hops = [{ name: from.name, ip: from.meshIp, kind: "src" }];
       if (from.up === "relay") hops.push({ name: from.via, kind: "relay" });
-      if (from.up === "derp" || to.up === "derp") hops.push({ name: "Tailscale DERP", kind: "derp" });
       if (direct) {
         hops.push({ name: to.name, ip: to.meshIp, kind: "dst", direct: true });
       } else {
@@ -949,7 +941,7 @@ export async function trafficSnapshot(hostHeader = "") {
         if (to.up === "relay") hops.push({ name: to.via, kind: "relay" });
         hops.push({ name: to.name, ip: to.meshIp, kind: "dst" });
       }
-      const method = direct ? "直连" : (from.up === "derp" || to.up === "derp" ? "Tailscale" : "经控制台");
+      const method = direct ? "直连" : "经控制台";
       const returnHops = hops.slice().reverse().map(h => ({
         ...h,
         kind: h.kind === "src" ? "dst" : h.kind === "dst" ? "src" : h.kind,
@@ -1006,7 +998,6 @@ export async function trafficSnapshot(hostHeader = "") {
       : [
         { name: l.name, ip: l.meshIp, kind: "src" },
         ...(l.up === "relay" ? [{ name: l.via, kind: "relay" }] : []),
-        ...(l.up === "derp" ? [{ name: "Tailscale DERP", kind: "derp" }] : []),
         { name: "控制台", ip: "10.88.0.1", kind: "hub" },
       ],
   }));
@@ -1061,7 +1052,6 @@ export async function trafficSnapshot(hostHeader = "") {
     direct: links.filter(l => l.method === "直连").length,
     hub: links.filter(l => l.method === "经控制台").length,
     relay: links.filter(l => l.method === "中继").length,
-    tailscale: links.filter(l => l.method === "Tailscale").length,
     rate: links.reduce((a, l) => a + l.rate, 0),
     sites: sitesOut.length,
     origins: sitesOut.reduce((a, s) => a + s.targets.length, 0),
@@ -1839,36 +1829,6 @@ function allowedFor(device) {
 }
 
 
-/** Tailscale 兜底配置（可选）：UDP 被封时让节点改走 443 的 DERP */
-function tsProfile() {
-  return {
-    authkey: secretSetting("ts_authkey", process.env.AWA_TS_AUTHKEY || ""),
-    loginServer: setting("ts_login_server") || process.env.AWA_TS_LOGIN_SERVER || "",
-    enabled: !!secretSetting("ts_authkey", process.env.AWA_TS_AUTHKEY || ""),
-  };
-}
-
-/** 节点用部署凭据换取兜底配置（authkey 直接给节点，属于一次性引导凭据） */
-/** Tailscale 的 --hostname 只接受 DNS label：小写字母/数字/连字符，且不能首尾是连字符 */
-function tsHostname(name, fallback = "awamesh-node") {
-  let h = String(name || "").toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 40);
-  if (!h || !/^[a-z0-9]/.test(h)) h = `${fallback}-${Math.random().toString(36).slice(2, 6)}`;
-  return h;
-}
-
-export function deployTailscale(token) {
-  const hash = crypto.createHash("SHA256").update(String(token || "")).digest("hex");
-  const dev = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
-  if (!dev) throw Object.assign(new Error("凭据无效"), { status: 401 });
-  const p = tsProfile();
-  return { authkey: p.authkey, loginServer: p.loginServer, hostname: dev.name, tsName: tsHostname(`${dev.name}-awa`) };
-}
-
-
 /** WireGuard 连通性自检：判断部署端有没有公网、当前配置能不能直接跑起来 */
 export async function wgCheck() {
   const bk = backend();
@@ -1896,7 +1856,7 @@ export async function wgCheck() {
   if (!endpoint) {
     issues.push("还没填 Endpoint");
     hints.push("部署端有公网：填 <公网IP>:" + (process.env.AWA_WG_PORT || setting("wg_port") || 51820) + "，或直接点「自动」让控制台推导");
-    hints.push("部署端没公网：① 在我们这台有公网的中继机上装服务端，Endpoint 填它的地址；② 或开「兜底通道 · Tailscale」");
+    hints.push("部署端没公网：在有公网的中继机上装服务端（教程二），Endpoint 填它的地址");
   } else if (hostIsPublic) {
     hints.push("Endpoint 就是本机公网地址，部署端可以自己当服务端 ✓");
   } else if (hostIsPrivate) {
@@ -3587,7 +3547,7 @@ export async function api(req, res, url, body) {
 
   // ---- 反向接入：控制台主动连出去（适合控制台没公网） ----
   if (url.pathname === "/api/outbound" && method === "GET") {
-    return { frpc: frpcStatus(), ts: tailscaleStatus(), consoleEndpoint: setting("wg_endpoint") || "" };
+    return { frpc: frpcStatus(), consoleEndpoint: setting("wg_endpoint") || "" };
   }
 
   if (url.pathname === "/api/outbound/frpc" && method === "POST") {
@@ -3608,35 +3568,6 @@ export async function api(req, res, url, body) {
     }
   }
 
-  if (url.pathname === "/api/outbound/ts" && method === "POST") {
-    const act = String(body?.action || "");
-    if (act === "stop") return stopTailscaled();
-    if (act === "start") return startTailscaled();
-    if (act === "up") {
-      const key = String(body?.authkey || "").trim() || secretSetting("ts_authkey", cfg.tsAuthKey);
-      if (!key) return { error: "没有 authkey" };
-      if (body?.authkey) saveSecretSetting("ts_authkey", key);
-      startTailscaled();
-      await new Promise((r) => setTimeout(r, 1500));
-      try {
-        const r = tailscaleUp(key, tsHostname(body?.hostname || "awamesh-console"), setting("ts_login") || "");
-        addEvent("settings", `控制台加入 tailnet：${r.ip}`);
-        return { ...r, ...tailscaleStatus() };
-      } catch (e) {
-        return { error: e.message, ...tailscaleStatus() };
-      }
-    }
-    if (act === "use") {
-      // 把控制台的 WireGuard Endpoint 切成 100.x:51820
-      const st = tailscaleStatus();
-      if (!st.ip) return { error: "控制台还没拿到 100.x 地址" };
-      const ep = `${st.ip}:${process.env.AWA_WG_PORT || setting("wg_port") || 51820}`;
-      setting("wg_endpoint", ep);
-      addEvent("settings", `控制台 Endpoint 切到 Tailscale：${ep}`);
-      return { ok: true, endpoint: ep };
-    }
-    return { error: "未知动作" };
-  }
 
   if (url.pathname === "/api/frp" && method === "GET") {
     return frpsStatus();
@@ -4491,53 +4422,6 @@ ingress:
   }
 
 
-  // 生成这台设备的 Tailscale 加入命令（管理端才可调用，会返回明文 key）
-  if (seg[0] === "devices" && seg[2] === "ts-command" && method === "POST") {
-    const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(seg[1]);
-    if (!dev) throw new Error("设备不存在");
-    const p = tsProfile();
-    if (!p.authkey) throw new Error("还没配 Tailscale authkey（设置 → 兜底通道）");
-    const host = tsHostname(`${dev.name}-awa`);
-    const loginArg = p.loginServer ? ` --login-server '${p.loginServer}'` : "";
-
-    // 一条自包含脚本：没装就装；up 放后台跑 + 轮询状态，前端不会卡住
-    const mk = (extra) => [
-      "set -e",
-      "if ! command -v tailscale >/dev/null 2>&1; then",
-      "  if command -v opkg >/dev/null 2>&1; then",
-      "    opkg update && opkg install tailscale",
-      "    /etc/init.d/tailscale enable && /etc/init.d/tailscale start",
-      "  else",
-      "    curl -fsSL https://tailscale.com/install.sh | sh",
-      "  fi",
-      "fi",
-      "tailscale logout >/dev/null 2>&1 || true",
-      "# up 放后台：它可能一直等控制面，前台会像卡死",
-      `tailscale up --authkey '${p.authkey}' --hostname '${host}'${loginArg} --accept-routes${extra} --reset >/tmp/tsup.log 2>&1 &`,
-      "TS_PID=$!",
-      "for i in $(seq 1 25); do",
-      "  sleep 1",
-      "  IP=$(tailscale ip -4 2>/dev/null | head -1)",
-      '  if [ -n "$IP" ]; then echo "✓ 已加入 tailnet：$IP"; kill $TS_PID 2>/dev/null || true; exit 0; fi',
-      "done",
-      'echo "✗ 25 秒内没拿到 100.x 地址，说明连不上 Tailscale 控制面（国内常见）"',
-      'echo "--- tailscale status ---"',
-      "tailscale status 2>&1 | head -10 || true",
-      'echo "--- up 日志 ---"',
-      "tail -5 /tmp/tsup.log 2>/dev/null || true",
-      "kill $TS_PID 2>/dev/null || true",
-      'echo "结论：这条路在你的网络下不可用，请改用中继(derper)或 frp 借端口"',
-      "exit 1",
-    ].join("\n");
-
-    const cmd = mk("");
-    const owrt = mk(" --netfilter-mode=off");
-
-    addEvent("device", `为 ${dev.name} 生成 Tailscale 加入命令`, seg[1]);
-    return { command: cmd, openwrt: owrt, hostname: host, installed: !!dev.ts_ip, tsIp: dev.ts_ip || "" };
-  }
-
-
   // 修复节点凭据：token 被换掉后（或老数据没密文副本）用它把节点救回来
   if (seg[0] === "devices" && seg[2] === "token" && method === "POST") {
     const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(seg[1]);
@@ -4569,21 +4453,7 @@ ingress:
   }
 
 
-  // 经 Tailscale 回连：设备没有公网、不能开端口时用
-  if (seg[0] === "devices" && seg[2] === "via-ts" && method === "POST") {
-    const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(seg[1]);
-    if (!dev) throw new Error("设备不存在");
-    const on = body?.enabled === undefined ? !dev.via_ts : !!body.enabled;
-    if (on && !dev.ts_ip) throw new Error("这台还没上报 Tailscale 地址：先让它在节点上 tailscale up");
-    db.prepare("UPDATE devices SET via_ts = ? WHERE id = ?").run(on ? 1 : 0, seg[1]);
-    const peer = db.prepare("SELECT public_key FROM wg_peers WHERE device_id = ?").get(seg[1]);
-    if (isManaged() && peer?.public_key && on) await wg.setEndpoint(peer.public_key, `${dev.ts_ip}:51820`);
-    addEvent("device", `${dev.name} ${on ? "改为经 Tailscale 回连" : "恢复直连/中转"}`, seg[1]);
-    return { ok: true, viaTs: on, tsIp: dev.ts_ip || "" };
-  }
-
-
-  // 设备编辑：名字 / 标签 / 网段 / P2P / Tailscale 回连 都在部署端改
+  // 设备编辑：名字 / 标签 / 网段 / P2P 都在部署端改
   if (seg[0] === "devices" && seg[2] === "edit" && method === "POST") {
     const dev = db.prepare("SELECT * FROM devices WHERE id = ?").get(seg[1]);
     if (!dev) throw new Error("设备不存在");
@@ -4703,27 +4573,6 @@ ingress:
   }
 
 
-
-  if (url.pathname === "/api/ts/profile" && method === "GET") {
-    const p = tsProfile();
-    return {
-      enabled: p.enabled,
-      hint: p.authkey ? p.authkey.slice(0, 8) + "…" : "",
-      loginServer: p.loginServer,
-      devices: db.prepare("SELECT COUNT(*) c FROM devices WHERE ts_ip IS NOT NULL AND revoked_at IS NULL").get().c,
-    };
-  }
-
-  if (url.pathname === "/api/ts/profile" && method === "POST") {
-    if (body?.authkey !== undefined) {
-      const k = String(body.authkey).trim();
-      if (k && !/^tskey-[A-Za-z0-9_-]{10,}$/.test(k)) throw new Error("Tailscale authkey 形如 tskey-auth-xxxx");
-      saveSecretSetting("ts_authkey", k);
-      addEvent("settings", k ? "Tailscale 兜底已启用" : "Tailscale 兜底已关闭");
-    }
-    if (body?.loginServer !== undefined) setting("ts_login_server", String(body.loginServer).trim());
-    return { ok: true, enabled: tsProfile().enabled };
-  }
 
   if (url.pathname === "/api/cf/profile" && method === "GET") {
     return {

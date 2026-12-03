@@ -225,54 +225,6 @@ else
   ip link set mtu "${MTU:-1420}" up dev "$IFACE" || die "启用接口失败"
 fi
 
-# ---- 兜底检测：WireGuard 20 秒内握不上手，就试 Tailscale（走 443，能穿只放行 HTTPS 的网络）----
-if [ "${VIA:-auto}" != "wg" ]; then
-  HS=""
-  i=0
-  while [ "$i" -lt 20 ]; do
-    HS="$(wg show "$IFACE" latest-handshakes 2>/dev/null | awk '{print $2}' | sort -n | tail -1)"
-    [ -n "$HS" ] && [ "$HS" != "0" ] && break
-    sleep 1
-    i=$((i + 1))
-  done
-  if [ -n "$HS" ] && [ "$HS" != "0" ]; then
-    say "    WireGuard 已握手（${i}s），不需要兜底"
-  else
-    say "    WireGuard 20 秒没握上手，尝试 Tailscale 兜底"
-    TSINFO="$(curl -fsS --max-time 8 "$SERVER/api/deploy/ts?token=$TOKEN" 2>/dev/null || true)"
-    TS_KEY="$(printf '%s' "$TSINFO" | sed -n "s/^TS_AUTHKEY='\(.*\)'$/\1/p")"
-    TS_LOGIN="$(printf '%s' "$TSINFO" | sed -n "s/^TS_LOGIN='\(.*\)'$/\1/p")"
-    if [ -z "$TS_KEY" ]; then
-      say "    控制台没配 Tailscale authkey：在「设置 → 兜底通道」填一个就能自动启用"
-    elif command -v tailscale >/dev/null 2>&1 || command -v apk >/dev/null 2>&1 || command -v apt-get >/dev/null 2>&1; then
-      if ! command -v tailscale >/dev/null 2>&1; then
-        say "    安装 tailscale"
-        if command -v apk >/dev/null 2>&1; then
-          apk add --no-cache tailscale >/dev/null 2>&1 || true
-        elif command -v apt-get >/dev/null 2>&1; then
-          (curl -fsSL https://tailscale.com/install.sh | sh) >/dev/null 2>&1 || true
-        fi
-      fi
-      if command -v tailscale >/dev/null 2>&1; then
-        if command -v systemctl >/dev/null 2>&1; then
-          systemctl enable --now tailscaled >/dev/null 2>&1 || true
-        elif command -v /etc/init.d/tailscaled >/dev/null 2>&1; then
-          /etc/init.d/tailscaled start >/dev/null 2>&1 || /etc/init.d/tailscale start >/dev/null 2>&1 || true
-        fi
-        sleep 2
-        if [ -n "$TS_LOGIN" ]; then
-          tailscale up --authkey "$TS_KEY" --hostname "$(hostname)-awa" --login-server "$TS_LOGIN" --accept-routes 2>&1 | tail -3
-        else
-          tailscale up --authkey "$TS_KEY" --hostname "$(hostname)-awa" --accept-routes 2>&1 | tail -3
-        fi
-        tailscale ip -4 2>/dev/null | head -1 | sed 's/^/    Tailscale 地址 /'
-      else
-        say "    装不上 tailscale，跳过兜底"
-      fi
-    fi
-  fi
-fi
-
 # 固定监听端口并在本机防火墙放行：节点是「被动接收方」，
 # 控制台/别的节点要能主动连进来，否则会出现「能 ping 通控制台、别人 ping 不通你」
 say "3.5/5 固定监听端口"
@@ -343,11 +295,10 @@ IFACE="awa0"
 TOKEN="$(cat /etc/wireguard/awa.token 2>/dev/null)" || exit 0
 [ -n "$TOKEN" ] || exit 0
 PUBIP="$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)"
-TSIP="$(tailscale ip -4 2>/dev/null | head -1)"
 if [ -n "$PUBIP" ]; then
   curl -fsS -X POST "$SERVER/api/join/hit" -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' \
-    -d "{\"endpoint\":\"$PUBIP:$(wg show "$IFACE" listen-port 2>/dev/null || echo 51820)\",\"ts\":\"$TSIP\"}" >/dev/null 2>&1 || true
+    -d "{\"endpoint\":\"$PUBIP:$(wg show "$IFACE" listen-port 2>/dev/null || echo 51820)\"}" >/dev/null 2>&1 || true
 fi
 CODE="$(curl -sS -o /tmp/awa.state -w '%{http_code}' --max-time 10 \
   -H "Authorization: Bearer $TOKEN" "$SERVER/api/join/state?format=shell" 2>/dev/null || echo 000)"

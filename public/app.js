@@ -312,7 +312,7 @@ const fmtAge = (a) => {
   return Math.floor(a / 86400) + " 天前";
 };
 const methodTag = (m) => {
-  const cls = m === "直连" ? "ok" : m === "Tailscale" ? "warn" : m === "中继" ? "info" : "";
+  const cls = m === "直连" ? "ok" : m === "中继" ? "info" : "";
   return `<span class="tag ${cls}">${esc(m)}</span>`;
 };
 
@@ -343,7 +343,7 @@ async function viewTraffic(main) {
     <div class="grid c4" style="margin-bottom:14px">
       <div class="kpi"><div class="l">直连（P2P）</div><div class="v">${s.direct || 0}<small> / ${s.total || 0} 条</small></div></div>
       <div class="kpi"><div class="l">经控制台 Hub</div><div class="v">${s.hub || 0}<small> 条</small></div></div>
-      <div class="kpi"><div class="l">中继 / 兜底</div><div class="v">${(s.relay || 0) + (s.tailscale || 0)}<small> 条</small></div></div>
+      <div class="kpi"><div class="l">中继</div><div class="v">${(s.relay || 0)}<small> 条</small></div></div>
       <div class="kpi"><div class="l">对外入口 / 源站</div><div class="v">${s.sites || 0}<small> / ${s.origins || 0} 个</small></div></div>
     </div>
 
@@ -568,8 +568,6 @@ async function viewDevices(main) {
               `# 接口：${st.managed ? "已接管 " + st.iface : "未托管（无 NET_ADMIN）"}`,
               `# 对端：${st.found ? "在接口里" : "不在接口里"} · endpoint：${st.endpoint || "—"}`,
               `# 握手：${ago} · 收 ${st.rx ?? "?"} B / 发 ${st.tx ?? "?"} B · ${st.alive ? "在线" : "离线"}`,
-              `# Tailscale：${st.tsIp ? st.tsIp + (st.tsAgo != null ? "（" + st.tsAgo + " 秒前上报）" : "") : "未接入（WireGuard 通了就不会装）"}`,
-              `# 回连方式：${dev.via_ts ? "经 Tailscale（适合无公网/不能开端口）" : "直连或经控制台"}`,
               ...(st.hints || []).map(h => "# ! " + h),
               "",
             ].join("\n");
@@ -624,7 +622,6 @@ function openEditDevice(dev) {
       <label class="dim" style="font-size:11px">发布的网段（网关角色用，多个网关不能重叠）</label>
       <input id="eRoutes" value="${esc(dev.routes || "")}" placeholder="10.0.0.0/16, 192.168.1.0/24" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0 10px">
       <label style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><input type="checkbox" id="eP2P" ${dev.p2p !== 0 ? "checked" : ""}> 参与 P2P 直连（关掉则一律经控制台转发）</label>
-      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="EViaTs" ${dev.via_ts ? "checked" : ""}> 经 Tailscale 回连（无公网/不能开端口时）</label>
       <div class="modal-actions">
         <button class="btn" data-act="close">取消</button>
         <button class="btn primary" data-act="save">保存</button>
@@ -641,7 +638,6 @@ function openEditDevice(dev) {
           endpoint: mask.querySelector("#eEndpoint").value.trim(),
           routes: mask.querySelector("#eRoutes").value,
           p2p: mask.querySelector("#eP2P").checked,
-          viaTs: mask.querySelector("#EViaTs").checked,
         }),
       });
       close(); toast("已保存（60 秒内生效）"); renderView();
@@ -707,7 +703,7 @@ async function openHistory(dev) {
         ${rows.map(x => `<div class="row" style="grid-template-columns:1.1fr 1.6fr 1fr 0.8fr 0.8fr">
           <div class="cell dim" style="font-size:11px">${new Date(x.at * 1000).toLocaleTimeString("zh-CN", { hour12: false })}</div>
           <div class="cell mono dim" style="font-size:11px">${esc(x.endpoint || "-")}</div>
-          <div class="cell" style="font-size:11px"><span class="tag ${x.path === "direct" ? "ok" : x.path === "tailscale" ? "info" : "warn"}">${esc(x.path || "-")}</span></div>
+          <div class="cell" style="font-size:11px"><span class="tag ${x.path === "direct" ? "ok" : "warn"}">${esc(x.path || "-")}</span></div>
           <div class="cell dim" style="font-size:11px">${x.handshake ? fmtTime(x.handshake) : "—"}</div>
           <div class="cell mono dim" style="font-size:11px">${fmtBytes(x.rx)} / ${fmtBytes(x.tx)}</div>
         </div>`).join("")}
@@ -819,7 +815,6 @@ function openMore(dev) {
 function rowDevice(x) {
   const roles = (x.roles || []).map(r => `<span class="tag ${r === "gateway" || r === "relay" ? "info" : ""}">${{ node: "节点", relay: "中继", gateway: "网关", exit: "出口", hub: "Hub" }[r] || esc(r)}</span>`).join(" ");
   const how = x.revoked_at ? "" :
-    x.via_ts ? `<span class="tag info" title="经 Tailscale 回连">TS</span>` :
     x.path === "direct" ? `<span class="tag ok">直连</span>` :
     x.path === "relay" ? `<span class="tag warn">中继</span>` : "";
   const path = x.revoked_at
@@ -832,7 +827,6 @@ function rowDevice(x) {
       <span class="dot ${x.revoked_at ? "bad" : x.online ? "ok" : "off"}"></span>
       <span>
         <b>${esc(x.name)}</b>
-        ${x.ts_ip ? `<span class="tag ${x.via_ts ? "info" : (x.ts_at && (Date.now() / 1000 - x.ts_at) < 600 ? "info" : "")}" title="${x.via_ts ? "正在经 Tailscale 回连" : "Tailscale 地址（未启用回连）"}" title="Tailscale 兜底地址${x.ts_at ? " · " + Math.round((Date.now() / 1000 - x.ts_at)) + " 秒前上报" : ""}">TS ${esc(x.ts_ip)}</span>` : ""}
         ${x.tags?.length ? `<div class="dim" style="font-size:11px">${esc(x.tags.join(" · "))}</div>` : ""}
       </span>
     </div>
@@ -2274,7 +2268,6 @@ async function viewSettings(main) {
   const wg = S.backend === "wg" ? await api("/api/wg/profile") : null;
   if (wg) S.p2p = wg.p2p === true;
   const cf = await api("/api/cf/profile").catch(() => ({ enabled: false, tokenSet: false, account: "" }));
-  const ts = await api("/api/ts/profile").catch(() => ({ enabled: false, hint: "", loginServer: "" }));
   const upd = await api("/api/update/check").catch(() => null);
   const upg = await api("/api/update/status").catch(() => null);
   const ha = await api("/api/standby").catch(() => null);
@@ -2425,7 +2418,7 @@ async function viewSettings(main) {
       <div class="card" style="margin-top:12px">
         <div class="card-h"><b>控制台没有公网？三种接入方式</b><span id="obState">读取中…</span></div>
         <p class="dim" style="font-size:11px;margin:0 0 10px">
-          A：把控制台放 VPS（现在这样就行）· B：反向借出到有公网的 frps · C：控制台自己也上 Tailscale（走 443 中转）
+           A：把控制台放 VPS（现在这样就行）· B：反向借出到有公网的 frps（家里这台主动连出去）
         </p>
 
         <details class="guide">
@@ -2446,18 +2439,6 @@ async function viewSettings(main) {
           <div id="obLog" class="code block" style="margin-top:8px;max-height:120px"></div>
         </details>
 
-        <details class="guide" style="margin-top:8px">
-          <summary><b>C · 控制台加入 Tailscale（全走 443，不需要公网）</b></summary>
-          <p class="g-note">需要容器有 /dev/net/tun（privileged 已包含）。加入后控制台拿到 100.x，可把 Endpoint 切过去。</p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-            <input id="obTsKey" placeholder="tskey-auth-…" style="flex:1;min-width:220px;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text)">
-            <button class="btn primary" id="obTsUp">加入 tailnet</button>
-            <button class="btn" id="obTsUse">用 100.x 作为 Endpoint</button>
-            <button class="btn" id="obTsStop">停止</button>
-          </div>
-          <div id="obTsOut" class="dim" style="font-size:11px;margin-top:6px"></div>
-          <div id="obTsLog" class="code block" style="margin-top:8px;max-height:120px"></div>
-        </details>
       </div>
 
         <div class="group-title">发布到公网</div>
@@ -2493,47 +2474,6 @@ async function viewSettings(main) {
       ${wg ? `
 
       <div class="card">
-        <div class="group-title">对外接入</div>
-        <div class="card-h"><b>兜底通道 · Tailscale</b><span>${ts.enabled ? "已启用 " + esc(ts.hint) + (ts.devices ? ` · ${ts.devices} 台已接入` : "") : "未配置"}</span></div>
-        <p class="dim" style="font-size:11px;margin:0 0 8px">
-          WireGuard 走 UDP，UDP 被封（公司/酒店/校园网）时连不上。填一个 Tailscale authkey，
-          节点部署时脚本会先试 WireGuard，20 秒握不上手就自动改走 443 的 DERP 兜底。
-        </p>
-        <details class="guide">
-          <summary>怎么确认真的生效了？（3 个检查点）</summary>
-          <ol>
-            <li>这里：卡片标题从「未配置」变成 <b>已启用 tskey-au…</b> —— 说明 key 已入库</li>
-            <li>节点上（跑过部署命令的那台）：<code>tailscale status</code> 能看到 <code>100.x.y.z</code>，<code>tailscale ip -4</code> 有地址 → 已经加入网络</li>
-            <li>部署日志里出现 <code>尝试 Tailscale 兜底</code> + <code>Tailscale 地址 100.x</code> → 说明 WireGuard 确实没通、兜底被触发</li>
-          </ol>
-          <p class="g-note">注意：WireGuard 正常握手时**不会**装 Tailscale —— 它是备用路径，不是默认路径。想强行验证，可以在节点上先 <code>ip link set awa0 down</code> 再跑一次部署命令。</p>
-        </details>
-        ${guideBox({
-          title: "怎么拿到 authkey？（官方 3 步 / 自建 1 条命令）",
-          steps: [
-            "官方：打开 Tailscale 控制台 → <b>Settings → Keys</b> → <b>Generate auth key…</b>",
-            "弹窗里勾上 <b>Reusable</b>（多台节点共用一个）；<b>Ephemeral</b> 可选（节点离线后自动清理）；Expiration 建议 90 天",
-            "点 Generate → 复制那串 <code>tskey-auth-…</code> → 粘到下面 → 保存",
-            "自建 Headscale：在服务端执行 <code>headscale preauthkeys create --user 1 --reusable --expiration 90d</code>，把输出的 key 填进来，下面的 Login Server 填 <code>https://你的headscale域名</code>",
-          ],
-          notes: [
-            "官方 Tailscale 的 Login Server <b>留空</b>；只有自建 Headscale 才需要填。",
-            "不想配就留空 —— 不影响 WireGuard 主链路，只是少了「UDP 被封」时的兜底。",
-          ],
-          href: "https://login.tailscale.com/admin/settings/keys",
-          hrefText: "直接打开 Tailscale → Keys",
-        })}
-        <label class="dim" style="font-size:11px">authkey（tskey-auth-…，粘进来后必须点下面的「保存」才生效）</label>
-        <input id="tsKey" class="secret-input" placeholder="留空表示不修改" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0 8px">
-        <label class="dim" style="font-size:11px">Login Server（自建 Headscale 才填，官方留空）</label>
-        <input id="tsLogin" value="${esc(ts.loginServer || "")}" placeholder="https://headscale.example.com" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);margin:4px 0 10px">
-        <div style="display:flex;gap:8px">
-          <button class="btn primary" id="saveTs">保存</button>
-          <a class="btn" href="https://login.tailscale.com/admin/settings/keys" target="_blank" rel="noopener noreferrer">去获取 authkey</a>
-          <button class="btn danger" id="clearTs">关闭兜底</button>
-        </div>
-      </div>
-      <div class="card">
         <div class="card-h"><b>WireGuard 服务端</b><span id="wgModeLabel" data-mode="${esc(wg.mode)}">${wg.mode === "custom" ? "自定义 · 外部服务端 / 端口映射" : "自动 · 部署端当服务端"}</span></div>
 
         <div class="mode-row">
@@ -2549,7 +2489,7 @@ async function viewSettings(main) {
           title: "三种情况怎么选？（有公网 / 没公网 / 需要手动映射）",
           steps: [
             "<b>部署端有公网 IP</b>：选「自动」。控制台会自己起 <code>awa0</code> 并推导 Endpoint，节点一条命令直接接进来，不需要任何额外配置",
-            "<b>部署端没公网</b>：仍选「自动」也行 —— 节点会主动出站连上控制台，跨节点流量经控制台转发（内置中转）；UDP 走不通时靠「兜底通道」的 Tailscale",
+            "<b>部署端没公网</b>：仍选「自动」也行 —— 节点会主动出站连上控制台，跨节点流量经控制台转发（内置中转）；UDP 被运营商拦死时，改用中继节点的 443 入口",
             "<b>有公网但要做端口映射</b>（NAS 在后面、外部端口不是 51820）：选「自定义」，Endpoint 填 <code>公网IP:映射后的端口</code>，公钥留空即用控制台自己的",
             "<b>想用自己的 OpenWrt 当服务端</b>：选「自定义」，Endpoint 填 OpenWrt 的公网地址，公钥填它 <code>wg show</code> 里的 public key；之后每台节点的 [Peer] 要加到 OpenWrt 上",
           ],
@@ -2640,12 +2580,10 @@ async function viewSettings(main) {
     if (!st || !el) return;
     el.innerHTML = [
       st.frpc.running ? '<span style="color:var(--ok)">frpc 运行中</span>' : '<span class="dim">frpc 未运行</span>',
-      st.ts.ip ? `<span style="color:var(--ok)">TS ${esc(st.ts.ip)}</span>` : '<span class="dim">未加入 tailnet</span>',
       st.consoleEndpoint ? `<span class="dim">Endpoint ${esc(st.consoleEndpoint)}</span>` : "",
     ].join(" · ");
     if (st.frpc.serverAddr) main.querySelector("#obAddr").value = st.frpc.serverAddr;
     main.querySelector("#obLog").textContent = (st.frpc.lines || []).join("\n") || "（暂无日志）";
-    main.querySelector("#obTsLog").textContent = (st.ts.lines || []).join("\n") || "（暂无日志）";
   };
   obRefresh();
   main.querySelector("#obStart").onclick = async () => {
@@ -2662,25 +2600,6 @@ async function viewSettings(main) {
   };
   main.querySelector("#obStop").onclick = async () => {
     await api("/api/outbound/frpc", { method: "POST", body: JSON.stringify({ action: "stop" }) }).catch(() => {});
-    toast("已停止"); obRefresh();
-  };
-  main.querySelector("#obTsUp").onclick = async () => {
-    const out = main.querySelector("#obTsOut");
-    out.textContent = "加入中…（首次会创建 tailscale0）";
-    try {
-      const r = await api("/api/outbound/ts", { method: "POST", body: JSON.stringify({ action: "up", authkey: main.querySelector("#obTsKey").value.trim() }) });
-      out.textContent = r.error ? "失败：" + r.error : `已加入 · ${r.ip || "等待分配"}`;
-      setTimeout(obRefresh, 2000);
-    } catch (e) { out.textContent = e.message; }
-  };
-  main.querySelector("#obTsUse").onclick = async () => {
-    try {
-      const r = await api("/api/outbound/ts", { method: "POST", body: JSON.stringify({ action: "use" }) });
-      main.querySelector("#obTsOut").textContent = r.error ? "失败：" + r.error : `Endpoint 已切到 ${r.endpoint}（节点需要重新部署一次才会用它）`;
-    } catch (e) { toast(e.message, true); }
-  };
-  main.querySelector("#obTsStop").onclick = async () => {
-    await api("/api/outbound/ts", { method: "POST", body: JSON.stringify({ action: "stop" }) }).catch(() => {});
     toast("已停止"); obRefresh();
   };
   main.querySelector("#wgCheck").onclick = async () => {
@@ -2904,20 +2823,6 @@ async function viewSettings(main) {
     } catch (e) {
       out.innerHTML = `<div style="font-size:11.5px;margin-top:8px;color:var(--bad)">不可达：${esc(e.message)}（浏览器能测通，节点那边才一定能连）</div>`;
     }
-  };
-  main.querySelector("#saveTs").onclick = async () => {
-    try {
-      const payload = { loginServer: main.querySelector("#tsLogin").value };
-      const k = main.querySelector("#tsKey").value.trim();
-      if (k) payload.authkey = k;
-      await api("/api/ts/profile", { method: "POST", body: JSON.stringify(payload) });
-      toast("已保存"); renderView();
-    } catch (e) { toast(e.message, true); }
-  };
-  main.querySelector("#clearTs").onclick = async () => {
-    if (!confirm("关闭 Tailscale 兜底？已接入的节点不受影响。")) return;
-    await api("/api/ts/profile", { method: "POST", body: JSON.stringify({ authkey: "", loginServer: "" }) });
-    toast("已关闭"); renderView();
   };
   main.querySelector("#saveCf").onclick = async () => {
     try {
@@ -3464,9 +3369,7 @@ async function openDeploy(dev) {
       <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn primary" data-act="copy">复制命令</button>
         <button class="btn" data-act="win">Windows 命令</button>
-        <button class="btn" data-act="ts">Tailscale 兜底命令</button>
         <button class="btn" data-act="fix">修复凭据</button>
-        <button class="btn" data-act="viats">${dev.via_ts ? "取消 Tailscale 回连" : "经 Tailscale 回连"}</button>
       </div>
       <div id="winBox"></div>`;
     mask.querySelector('[data-act="copy"]').onclick = async () => {
@@ -3474,13 +3377,6 @@ async function openDeploy(dev) {
       catch { toast("复制失败：点一下代码块会全选，按 Ctrl+C", true); }
     };
     const winCmd = "irm '" + location.origin + "/dp/" + r.token + "/windows' | iex";
-    mask.querySelector('[data-act="viats"]').onclick = async () => {
-      try {
-        const r = await api(`/api/devices/${encodeURIComponent(dev.id)}/via-ts`, { method: "POST", body: JSON.stringify({ enabled: !dev.via_ts }) });
-        toast(r.viaTs ? `已改为经 Tailscale 回连（${r.tsIp}）` : "已恢复直连/中转");
-        close(); renderView();
-      } catch (e) { toast(e.message, true); }
-    };
     mask.querySelector('[data-act="fix"]').onclick = async () => {
       try {
         const t = await api(`/api/devices/${encodeURIComponent(dev.id)}/token`, { method: "POST", body: "{}" });
@@ -3488,36 +3384,6 @@ async function openDeploy(dev) {
           <div class="dim" style="font-size:11px;margin-top:10px">这台在节点侧报 401 / 不更新状态时，在它上面跑这条（只换凭据并重装同步脚本，不动接口）：</div>
           <div class="code">${esc(t.command)}</div>
           <div class="dim" style="font-size:11px">${t.reused ? "沿用了现有凭据" : "已签发新凭据（旧凭据作废）"}</div>`;
-      } catch (e) { toast(e.message, true); }
-    };
-    mask.querySelector('[data-act="ts"]').onclick = async () => {
-      try {
-        const t = await api(`/api/devices/${encodeURIComponent(dev.id)}/ts-command`, { method: "POST", body: "{}" });
-        mask.querySelector("#winBox").innerHTML = `
-          <div style="display:flex;align-items:center;gap:8px;margin-top:10px">
-            <span class="dim" style="font-size:11px">通用（Linux / Debian / 群晖）：没装会自动装；up 内部 20 秒、外层 45 秒双超时，卡住会打印诊断</span>
-            <span style="flex:1"></span>
-            <button class="btn sm" data-copy="ts1">复制</button>
-          </div>
-          <div class="code block" id="tsCmd1" style="max-height:180px">${esc(t.command)}</div>
-          <div style="display:flex;align-items:center;gap:8px;margin-top:10px">
-            <span class="dim" style="font-size:11px">OpenWrt 专用（netfilter-mode=off，避免和 fw4/mwan3 打架）</span>
-            <span style="flex:1"></span>
-            <button class="btn sm" data-copy="ts2">复制</button>
-          </div>
-          <div class="code block" id="tsCmd2" style="max-height:180px">${esc(t.openwrt)}</div>
-          <div class="dim" style="font-size:11px">主机名 <b>${esc(t.hostname)}</b>（Tailscale 只接受小写字母/数字/连字符）· ${t.installed ? "当前已上报：" + esc(t.tsIp) : "当前还没有上报 Tailscale 地址"}</div>
-          <div class="dim" style="font-size:11px;margin-top:6px;color:var(--warn)">
-            提示：国内网络下 controlplane.tailscale.com 常不可达，up 会一直等。若两次都超时，说明这条路走不通 —— 直接用「中继节点」的 derper（你已经在 22-11-5-2340 装好了），或改用 frp 借端口。
-          </div>`;
-        const copy = async (id) => {
-          const text = mask.querySelector("#" + id).textContent;
-          try { await navigator.clipboard.writeText(text); toast("已复制"); }
-          catch { toast("复制失败：点一下代码块会全选，按 Ctrl+C", true); }
-        };
-        mask.querySelectorAll("[data-copy]").forEach(b => {
-          b.onclick = () => copy(b.dataset.copy === "ts1" ? "tsCmd1" : "tsCmd2");
-        });
       } catch (e) { toast(e.message, true); }
     };
     mask.querySelector('[data-act="win"]').onclick = () => {
