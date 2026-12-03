@@ -470,38 +470,86 @@ export async function peersForNode(nodeToken, hostHeader) {
     const routes = db.prepare("SELECT routes FROM devices WHERE revoked_at IS NULL AND IFNULL(routes,'') != ''").all()
       .flatMap(r => splitRoutes(r.routes));
     const allowed = [cfg.meshCidr || "10.88.0.0/24", ...new Set(routes)].join(",");
-    const directPeers = [];
-    // 直连候选：给节点下发一份「可以试着直连谁」的名单，节点 ping 通才上报 RTT。
-    // 这是打破死循环的关键 —— 以前要求「上一轮握手成功」才加 /32，可 /32 不加就永远握不上手。
+    // ── 路径选择器：直连 / 中继 / 控制台，按实测 RTT 选一条，带滞回自动切换 ──
+    // WireGuard 内核只按「最具体前缀」选路，不认延迟。所以「选最优」必须在这里算：
+    // 给目的地发一条 /32，endpoint 指向当前最快的入口；不想走快路径就不发 /32，
+    // 流量自然落到控制台那条 /24（保底，永远在）。
     const p2pRtt = (() => { try { return JSON.parse(self.p2p_rtt || "{}"); } catch { return {}; } })();
     const failMap = (() => { try { return JSON.parse(self.peer_fail || "{}"); } catch { return {}; } })();
+    const choice = (() => { try { return JSON.parse(self.path_choice || "{}"); } catch { return {}; } })();
     const tNow = Math.floor(Date.now() / 1000);
+    const autoPath = setting("p2p_direct") !== "0";     // 一个开关：自动选路
     const candidates = [];
-    if (setting("p2p_direct") !== "0") {   // 默认开启：能直连就直连
+    const directPeers = [];
+    const nextChoice = {};
+
+    // 能承载 WireGuard 的中继：必须已经借出端口（frp UDP），否则它只是 DERP，走不了 wg
+    const relayCands = db.prepare("SELECT name, addr, borrow_port FROM relays WHERE enabled = 1 AND borrow_ready = 1 AND IFNULL(borrow_port,0) > 0").all()
+      .map((r) => {
+        const h = hostOfEp(String(r.addr || ""));
+        return { name: r.name, host: h, ep: h ? `${h}:${r.borrow_port}` : "" };
+      })
+      .filter((r) => r.host && r.ep);
+
+    if (autoPath) {
       let health = {};
       try { health = JSON.parse(self.peer_health || "{}"); } catch { /* ignore */ }
+
       for (const r of rows) {
         if (r.id === self.id || r.p2p === 0) continue;
-        const ep = liveEp.get(r.public_key)
+        const dEp = liveEp.get(r.public_key)
           || (r.endpoint ? (r.endpoint.includes(":") ? r.endpoint : `${r.endpoint}:${r.wg_port || 51820}`) : "");
-        if (!ep) continue;
-        const eph = hostOfEp(ep);
-        if (!eph || hubHosts.has(eph)) continue;               // 指向控制台的不算直连
-        const rtt = Number(p2pRtt[eph] || 0);
+        const dHost = dEp ? hostOfEp(dEp) : "";
+        const usable = dHost && !hubHosts.has(dHost);
+        const dRtt = usable ? Number(p2pRtt[dHost] || 0) : 0;
         const hs = Number(health[r.public_key] || 0);
         const failAt = Number(failMap[r.public_key] || 0);
-        const cooling = failAt > 0 && (tNow - failAt) < 1800;   // 试过失败，30 分钟内不再加
-        // 加 /32 的条件：已经握上手，或者 ICMP 通且不在冷却期
-        if (hs !== 1 && (rtt <= 0 || cooling)) {
-          candidates.push({ host: eph, name: r.name });        // 让节点去 ping，通了再回来
+        const cooling = failAt > 0 && (tNow - failAt) < 1800;   // 刚失败过，30 分钟内不再试
+
+        // 候选路径：rtt 越小越优先；中继加 8ms 惩罚，同延迟时优先直连
+        const paths = [];
+        if (usable && (dRtt > 0 || hs === 1)) paths.push({ via: "direct", ep: dEp, rtt: dRtt || 1 });
+        for (const rl of relayCands) {
+          const rr = Number(p2pRtt[rl.host] || 0);
+          if (rr > 0) paths.push({ via: "relay", ep: rl.ep, rtt: rr + 8, name: rl.name });
+        }
+
+        if (!paths.length) {
+          // 还没测到快路径：让节点去 ping（直连主机 + 中继主机），下一轮再决定
+          if (usable) candidates.push({ host: dHost, name: r.name });
+          for (const rl of relayCands) candidates.push({ host: rl.host, name: rl.name });
           continue;
         }
+        if (cooling) continue;
+
+        paths.sort((a, b) => a.rtt - b.rtt);
+        const best = paths[0];
+        // 滞回：老路径还在、且没比最优慢 30ms 以上，就保持不动，避免来回抖
+        let pick = best;
+        const cur = choice[r.mesh_ip];
+        if (cur) {
+          const same = paths.find((x) => x.via === cur.via);
+          if (same && best.rtt + 30 >= same.rtt) pick = same;
+        }
+        // 路径变了就记一条事件，面板上能看见「什么时候为什么切」
+        if (cur && cur.via !== pick.via) {
+          const label = { direct: "直连", relay: "中继", console: "控制台" };
+          addEvent("device", `${r.name} 路径切换：${label[cur.via] || cur.via} → ${label[pick.via] || pick.via}（${Math.round(pick.rtt)}ms）`, r.id);
+        }
+        nextChoice[r.mesh_ip] = { via: pick.via, rtt: Math.round(pick.rtt), at: tNow };
         directPeers.push({
           name: r.name, address: r.mesh_ip, publicKey: r.public_key,
-          allowed: `${r.mesh_ip}/32`, routes: [], endpoint: ep, direct: true,
+          allowed: `${r.mesh_ip}/32`, routes: [], endpoint: pick.ep, via: pick.via,
         });
       }
+
+      // 记住这轮的选择（下一轮滞回要用），限制体积
+      const slim = JSON.stringify(nextChoice).slice(0, 4000);
+      if (slim !== String(self.path_choice || "")) {
+        try { db.prepare("UPDATE devices SET path_choice = ? WHERE id = ?").run(slim, self.id); } catch { /* ignore */ }
+      }
     }
+
 
     // 备用入口（第二服务端）。必须排除「自己」：hub 节点如果把自己当备用入口，
     // 会给自己下发一条指向自己公钥的 peer（allowed = 整段 mesh），自环黑洞 ——
@@ -542,7 +590,8 @@ export async function peersForNode(nodeToken, hostHeader) {
           routes: [],
           endpoint: consoleEp || "",
         },
-        // 自动直连：上一轮握手成功的对端才加 /32，失败下一轮自动移除回落控制台
+        // 自动选路：每个目的地一条 /32，endpoint 由路径选择器按实测 RTT 决定（直连/中继）；
+        // 没测到快路径就不发 /32，流量走控制台那条 /24
         ...directPeers,
       ],
     };
