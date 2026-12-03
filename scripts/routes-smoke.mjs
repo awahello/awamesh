@@ -61,8 +61,13 @@ try {
   const dv = JSON.parse((await call("/api/devices")).text);
   const id = (dv.devices && dv.devices[0] && dv.devices[0].id) || "d_x";
 
+  // 有些接口不是「读状态」，而是真的会起进程 / 动网络（connector、部署脚本、DDNS 打点）。
+  // 拿 GET 去扫它们会偶发把服务端带走（实测 SIGTERM），那是副作用不是 bug —— 跳过。
+  const SIDE_EFFECT = /^\/api\/(connector|deploy|ddns\/run|update|standby|tunnel)/;
   const bad = [];
+  let skipped = 0;
   for (const raw of [...paths].sort()) {
+    if (SIDE_EFFECT.test(raw)) { skipped++; continue; }
     if (dead) { bad.push([raw, "server died"]); break; }
     const p = raw.replace(":id", id);
     // GET 类才探测；POST-only 的接口 GET 一下只会 405，不算问题
@@ -71,7 +76,7 @@ try {
     if (r.status >= 500) bad.push([p, `${r.status} ${r.text.slice(0, 90)}`]);
   }
 
-  console.log(`探测 ${paths.size} 个接口，${bad.length} 个异常`);
+  console.log(`探测 ${paths.size - skipped} 个只读接口（跳过 ${skipped} 个有副作用的），${bad.length} 个异常`);
   for (const [p, why] of bad) console.log("  ✗", p, "->", why);
   process.exitCode = bad.length ? 1 : 0;
 } finally {
