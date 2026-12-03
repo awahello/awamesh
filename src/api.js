@@ -697,7 +697,11 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
         }
       }
 
-      const autoHub = setting("autoHub") !== "0";   // 默认开启：就近接入
+      // 默认关闭。开着的话，只要某台标了 hub 的设备 RTT 比控制台低 30%，
+      // 节点就会被静默绑过去 —— 而那台 hub 如果没给这个节点配 peer，
+      // 节点就变成「发得出去、收不回来」的孤儿（实测 0 B received）。
+      // 省几十毫秒不值得冒「整台失联」的风险，要就近接入请手动绑。
+      const autoHub = setting("autoHub") === "1";
       let switchMap = {};
       try { switchMap = JSON.parse(setting("hub_switch_at") || "{}"); } catch { /* ignore */ }
       const lastSwitch = Number(switchMap[self.id] || 0);
