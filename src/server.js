@@ -674,6 +674,15 @@ const server = http.createServer(async (req, res) => {
         lines.push(`      wg set "$IFACE" peer "$FBPUB" remove 2>/dev/null || true`);
         lines.push(`      setpeer "$CONPUB" "$CONEP" "$CONALLOW"`);
         lines.push(`      echo "$(date) 控制台恢复，已切回" >> /var/log/awa-peers.log 2>/dev/null || true`);
+        lines.push(`    else`);
+        lines.push(`      # 控制台还是不通，但备用入口 180 秒都没握手 = 它是死的。`);
+        lines.push(`      # 此时必须退回控制台（哪怕慢），否则节点会变成「两个对端都是死的」的孤儿。`);
+        lines.push(`      FBHS=$(wg show "$IFACE" latest-handshakes 2>/dev/null | awk -v k="$FBPUB" '$1==k{print $2+0}')`);
+        lines.push(`      if [ -z "$FBHS" ] || [ "$FBHS" = "0" ] || [ $((NOW-FBHS)) -gt 180 ]; then`);
+        lines.push(`        wg set "$IFACE" peer "$FBPUB" remove 2>/dev/null || true`);
+        lines.push(`        setpeer "$CONPUB" "$CONEP" "$CONALLOW"`);
+        lines.push(`        echo "$(date) 备用入口 180 秒无握手，已退回控制台" >> /var/log/awa-peers.log 2>/dev/null || true`);
+        lines.push(`      fi`);
         lines.push(`    fi`);
         lines.push(`  fi`);
         lines.push(`fi`);
