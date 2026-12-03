@@ -519,6 +519,18 @@ export async function peersForNode(nodeToken, hostHeader) {
           // 还没测到快路径：让节点去 ping（直连主机 + 中继主机），下一轮再决定
           if (usable) candidates.push({ host: dHost, name: r.name });
           for (const rl of relayCands) candidates.push({ host: rl.host, name: rl.name });
+
+          // 探测 peer：给候选配一条 allowed-ips 指向 RFC5737 保留地址（192.0.2.x）的对端。
+          // 保活包会触发握手 —— 通了就证明这条 UDP 路真的可用；
+          // 但因为 allowed-ips 是假地址，**真实流量一个都不会走它**，仍走控制台 /24。
+          // 下一轮握手成功（peer_health=1）才换成真的 /32，避免「先黑洞两分钟」。
+          if (usable && hs === 0 && !cooling && dRtt > 0) {
+            const oct = Number(String(r.mesh_ip || "").split(".").pop()) || 250;
+            directPeers.push({
+              name: `${r.name}（探测）`, address: r.mesh_ip, publicKey: r.public_key,
+              allowed: `192.0.2.${oct}/32`, routes: [], endpoint: dEp, probe: true,
+            });
+          }
           dbg.push({ name: r.name, host: dHost, usable, hs, rtt: dRtt, why: usable ? "候选" : "无 endpoint 或指向控制台" });
           continue;
         }
