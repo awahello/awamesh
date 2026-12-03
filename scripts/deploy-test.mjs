@@ -90,6 +90,7 @@ try {
   check("join.sh 的 JSON 转义正确", r.text.includes('-d "{\\"token\\"'), r.text.split("\n").find(l => l.includes("api/join?format=shell")) || "");
   check("join.sh 不再依赖 hostname 命令", r.text.includes("/proc/sys/kernel/hostname"), "缺少 hostname 兜底");
   check("join.sh 内置 OpenWrt UCI 分支", r.text.includes("network.wgawa0") && r.text.includes("firewall.awamesh"), "缺少 UCI 支");
+  check("awa-peers 会探测直连候选", r.text.includes("/api/join/cands"), "缺少候选探测，直连永远建不起来");
 
   r = await call("/api/update/check");
   check("升级检查接口可用", r.status === 200 && !!r.body.current && r.body.command.includes("upgrade.sh"), r.text.slice(0, 120));

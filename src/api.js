@@ -471,6 +471,12 @@ export async function peersForNode(nodeToken, hostHeader) {
       .flatMap(r => splitRoutes(r.routes));
     const allowed = [cfg.meshCidr || "10.88.0.0/24", ...new Set(routes)].join(",");
     const directPeers = [];
+    // 直连候选：给节点下发一份「可以试着直连谁」的名单，节点 ping 通才上报 RTT。
+    // 这是打破死循环的关键 —— 以前要求「上一轮握手成功」才加 /32，可 /32 不加就永远握不上手。
+    const p2pRtt = (() => { try { return JSON.parse(self.p2p_rtt || "{}"); } catch { return {}; } })();
+    const failMap = (() => { try { return JSON.parse(self.peer_fail || "{}"); } catch { return {}; } })();
+    const tNow = Math.floor(Date.now() / 1000);
+    const candidates = [];
     if (setting("p2p_direct") !== "0") {   // 默认开启：能直连就直连
       let health = {};
       try { health = JSON.parse(self.peer_health || "{}"); } catch { /* ignore */ }
@@ -479,8 +485,17 @@ export async function peersForNode(nodeToken, hostHeader) {
         const ep = liveEp.get(r.public_key)
           || (r.endpoint ? (r.endpoint.includes(":") ? r.endpoint : `${r.endpoint}:${r.wg_port || 51820}`) : "");
         if (!ep) continue;
-        if (hubHosts.has(hostOfEp(ep))) continue;              // 指向控制台的不算直连
-        if (Number(health[r.public_key] || 0) !== 1) continue;  // 上一轮没握上手就不加
+        const eph = hostOfEp(ep);
+        if (!eph || hubHosts.has(eph)) continue;               // 指向控制台的不算直连
+        const rtt = Number(p2pRtt[eph] || 0);
+        const hs = Number(health[r.public_key] || 0);
+        const failAt = Number(failMap[r.public_key] || 0);
+        const cooling = failAt > 0 && (tNow - failAt) < 1800;   // 试过失败，30 分钟内不再加
+        // 加 /32 的条件：已经握上手，或者 ICMP 通且不在冷却期
+        if (hs !== 1 && (rtt <= 0 || cooling)) {
+          candidates.push({ host: eph, name: r.name });        // 让节点去 ping，通了再回来
+          continue;
+        }
         directPeers.push({
           name: r.name, address: r.mesh_ip, publicKey: r.public_key,
           allowed: `${r.mesh_ip}/32`, routes: [], endpoint: ep, direct: true,
@@ -509,6 +524,8 @@ export async function peersForNode(nodeToken, hostHeader) {
         // 控制台自己的公钥。空 = 这次没取到（wg 一时读不到 / 自定义服务端），
         // 节点脚本据此决定「要不要清理对端」——取不到就绝不清，否则会把控制台对端删掉（0.49.63）
         consoleKey: serverPubOnly || "",
+        // 让节点自己 ping 一遍这些主机，通不通由它说了算（控制台不装探针）
+        p2pCandidates: candidates,
         fallback: fb ? {
           name: fb.name,
           publicKey: fb.public_key,
@@ -559,7 +576,7 @@ export async function peersForNode(nodeToken, hostHeader) {
 }
 
 /** 节点每次刷新时顺带上报自己的 endpoint（公网 IP 可能变） */
-export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCidr, lanIp, listenPorts, hubRtt, peerHealth) {
+export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCidr, lanIp, listenPorts, hubRtt, peerHealth, p2pRtt) {
   const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
   const self = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
   if (!self) throw Object.assign(new Error("节点凭据无效"), { status: 401 });
@@ -574,6 +591,20 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
     if (before !== (v || "")) syncAutoGateways().catch(() => {});
   }
 
+  if (p2pRtt) {
+    // 节点上报的是 "host:rtt,host:rtt"（故意不用 JSON：省掉一层 shell 转义）
+    const clean = {};
+    for (const part of String(p2pRtt).split(",")) {
+      const i = part.lastIndexOf(":");
+      if (i <= 0) continue;
+      const h = part.slice(0, i).trim();
+      const v = Number(part.slice(i + 1));
+      if (/^[0-9a-fA-F.:\[\]]{3,64}$/.test(h) && Number.isFinite(v) && v > 0) {
+        clean[h] = Math.round(v);
+      }
+    }
+    db.prepare("UPDATE devices SET p2p_rtt = ? WHERE id = ?").run(JSON.stringify(clean).slice(0, 4000), self.id);
+  }
   if (peerHealth) {
     try {
       const obj = JSON.parse(String(peerHealth));
@@ -1222,6 +1253,16 @@ export async function reportPeerHealth(nodeToken, map) {
   }
   db.prepare("UPDATE devices SET peer_health = ? WHERE id = ?")
     .run(JSON.stringify(clean).slice(0, 4000), dev.id);
+  // 握手失败的记下时间：同一对端 30 分钟内不再强塞 /32，避免「加了不通 → 撤 → 又加」的抖动
+  let fail = {};
+  try { fail = JSON.parse(dev.peer_fail || "{}"); } catch { /* ignore */ }
+  const nowS = Math.floor(Date.now() / 1000);
+  for (const [k, v] of Object.entries(clean)) {
+    if (v === 1) delete fail[k];
+    else fail[k] = nowS;
+  }
+  db.prepare("UPDATE devices SET peer_fail = ? WHERE id = ?")
+    .run(JSON.stringify(fail).slice(0, 4000), dev.id);
   return { ok: true, peers: Object.keys(clean).length };
 }
 

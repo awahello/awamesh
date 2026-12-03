@@ -362,7 +362,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 已登录会话的写操作必须同源（挡 CSRF）
-  if (p.startsWith("/api/") && req.method !== "GET" && p !== "/api/login" && p !== "/api/join" && p !== "/api/join/hit" && p !== "/api/join/rekey" && p !== "/api/join/scan-result" && p !== "/api/join/task-result" && p !== "/api/join/health") {
+  if (p.startsWith("/api/") && req.method !== "GET" && p !== "/api/login" && p !== "/api/join" && p !== "/api/join/hit" && p !== "/api/join/rekey" && p !== "/api/join/scan-result" && p !== "/api/join/task-result" && p !== "/api/join/health" && p !== "/api/join/cands") {
     if (!sameOriginOk(req)) {
       addEvent("auth", `拒绝跨站写请求（${ip} → ${p}）`);
       return json(res, 403, { error: "跨站请求被拒绝" });
@@ -691,10 +691,18 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, data);
     }
 
+    if (p === "/api/join/cands" && req.method === "GET") {
+      const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+      const d = await peersForNode(token, req.headers.host);
+      const hosts = ((d.self && d.self.p2pCandidates) || []).map(x => x.host).filter(Boolean);
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+      return res.end(hosts.join(" ") + "\n");
+    }
+
     if (p === "/api/join/hit" && req.method === "POST") {
       const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
       const body = await readBody(req);
-      return json(res, 200, await updateNodeEndpoint(token, body?.endpoint, body?.port, body?.ts, body?.lan, body?.lanip, body?.ports, body?.hubRtt, body?.peerHealth));
+      return json(res, 200, await updateNodeEndpoint(token, body?.endpoint, body?.port, body?.ts, body?.lan, body?.lanip, body?.ports, body?.hubRtt, body?.peerHealth, body?.p2pRtt));
     }
 
     const dp = p.match(/^\/dp\/((?:dp_|nt_)[a-z0-9]{8,})$/i);
@@ -1105,10 +1113,21 @@ function peersInner() {
     "  RTTS=\"$(printf '%s' \"$RTTS\" | sed 's/,$//')\"",
     "fi",
     "",
+    "# 直连候选：运行时从控制台拉一份「可以试着直连谁」，本机 ping 通才上报 RTT",
+    "# （通了才值得加 /32；不通就不加，避免把流量塞进黑洞）",
+    "CAND=\"$(http_get \"$SERVER/api/join/cands\" 2>/dev/null || true)\"",
+    "RC=\"\"",
+    "if [ -n \"$CAND\" ]; then",
+    "  for H in $CAND; do",
+    "    T=\"$(ping -c 1 -W 1 \"$H\" 2>/dev/null | grep -o 'time=[0-9.]*' | head -1 | cut -d= -f2)\"",
+    "    [ -n \"$T\" ] && RC=\"$RC$H:$T,\"",
+    "  done",
+    "  RC=\"$(printf '%s' \"$RC\" | sed 's/,$//')\"",
+    "fi",
     "# 没有公网 IP 也照常上报：endpoint 留空，控制台会用握手源地址自动学",
     "EP=\"\"",
     "if [ -n \"$PUBIP\" ]; then EP=\"$PUBIP:${PORT:-51820}\"; fi",
-    "  http_post \"$SERVER/api/join/hit\" \"{\\\"endpoint\\\":\\\"$EP\\\",\\\"ts\\\":\\\"$TSIP\\\",\\\"lan\\\":\\\"$LAN\\\",\\\"lanip\\\":\\\"$LANIP\\\",\\\"ports\\\":\\\"$LPORTS\\\",\\\"hubRtt\\\":\\\"$RTTS\\\"}\" >/dev/null 2>&1 || true",
+    "  http_post \"$SERVER/api/join/hit\" \"{\\\"endpoint\\\":\\\"$EP\\\",\\\"ts\\\":\\\"$TSIP\\\",\\\"lan\\\":\\\"$LAN\\\",\\\"lanip\\\":\\\"$LANIP\\\",\\\"ports\\\":\\\"$LPORTS\\\",\\\"hubRtt\\\":\\\"$RTTS\\\",\\\"p2pRtt\\\":\\\"$RC\\\"}\" >/dev/null 2>&1 || true",
     "# (hit end)",
     "  printf '%s' \"$PH\" > /tmp/awa.ph.json 2>/dev/null || true",
     "  if [ -s /tmp/awa.ph.json ]; then",

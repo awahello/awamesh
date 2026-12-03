@@ -100,6 +100,8 @@ try { db.exec("ALTER TABLE devices ADD COLUMN p2p_miss INTEGER DEFAULT 0"); } ca
 try { db.exec("ALTER TABLE devices ADD COLUMN p2p_retry_at INTEGER DEFAULT 0"); } catch {}
 // 节点自报的内网网段（用于面板提示/扫描内网服务）
 try { db.exec("ALTER TABLE devices ADD COLUMN lan_cidr TEXT"); } catch {}
+try { db.exec("ALTER TABLE devices ADD COLUMN p2p_rtt TEXT"); } catch {}
+try { db.exec("ALTER TABLE devices ADD COLUMN peer_fail TEXT"); } catch {}
 // 面板自动加的网关网段（删除源站时据此回收，不影响用户手填的）
 try { db.exec("ALTER TABLE devices ADD COLUMN auto_routes TEXT"); } catch {}
 // 节点自报的内网本机地址（面板直接展示，不用猜）
