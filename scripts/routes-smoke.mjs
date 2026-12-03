@@ -1,0 +1,74 @@
+// 路由冒烟：把后端声明的每个 GET 接口都打一遍，专抓 500 / 进程崩
+// 用法：node scripts/routes-smoke.mjs
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const apiSrc = fs.readFileSync(new URL("../src/api.js", import.meta.url), "utf8")
+  + fs.readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+
+// 从源码里抽 GET 路由字面量
+const paths = new Set();
+for (const m of apiSrc.matchAll(/(?:url\.pathname|p)\s*===\s*"(\/api\/[^"]*)"/g)) paths.add(m[1]);
+for (const m of apiSrc.matchAll(/seg\[0\]\s*===\s*"([^"]+)"[^\n]*?seg\[2\]\s*===\s*"([^"]+)"/g)) {
+  paths.add(`/api/${m[1]}/:id/${m[2]}`);
+}
+for (const m of apiSrc.matchAll(/seg\[0\]\s*===\s*"([^"]+)"[^\n]*?seg\[1\]\s*(?:&&|!==)/g)) {
+  paths.add(`/api/${m[1]}/:id`);
+}
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "awa-smoke-"));
+const port = 19600 + Math.floor(Math.random() * 300);
+const base = `http://127.0.0.1:${port}`;
+const child = spawn(process.execPath, ["--no-warnings", "src/server.js"], {
+  env: { ...process.env, AWA_PORT: String(port), AWA_HOST: "127.0.0.1", AWA_DATA_DIR: dir, AWA_BACKEND: "mock", AWA_DEMO: "1" },
+  stdio: ["ignore", "ignore", "ignore"],
+});
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+let cookie = "";
+async function call(p, o = {}) {
+  const res = await fetch(base + p, {
+    ...o,
+    headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}), ...(o.headers || {}) },
+  });
+  const sc = res.headers.get("set-cookie");
+  if (sc) cookie = sc.split(";")[0];
+  return { status: res.status, text: await res.text() };
+}
+
+let dead = false;
+child.on("exit", () => { dead = true; });
+
+try {
+  for (let i = 0; i < 60; i++) {
+    try { const r = await fetch(base + "/api/health"); if (r.ok) break; } catch { /* wait */ }
+    await sleep(300);
+  }
+  const cred = fs.readFileSync(path.join(dir, "initial-admin.txt"), "utf8").split("\n")[1].trim();
+  const lg = await call("/api/login", { method: "POST", body: JSON.stringify({ secret: cred }) });
+  if (lg.status !== 200) throw new Error("登录失败：" + lg.text.slice(0, 80));
+
+  // 拿一个真实 id，给 /:id 用
+  const dv = JSON.parse((await call("/api/devices")).text);
+  const id = (dv.devices && dv.devices[0] && dv.devices[0].id) || "d_x";
+
+  const bad = [];
+  for (const raw of [...paths].sort()) {
+    if (dead) { bad.push([raw, "server died"]); break; }
+    const p = raw.replace(":id", id);
+    // GET 类才探测；POST-only 的接口 GET 一下只会 405，不算问题
+    let r;
+    try { r = await call(p); } catch (e) { bad.push([p, "fetch failed: " + e.code]); continue; }
+    if (r.status >= 500) bad.push([p, `${r.status} ${r.text.slice(0, 90)}`]);
+  }
+
+  console.log(`探测 ${paths.size} 个接口，${bad.length} 个异常`);
+  for (const [p, why] of bad) console.log("  ✗", p, "->", why);
+  process.exitCode = bad.length ? 1 : 0;
+} finally {
+  child.kill();
+  await sleep(200);
+  fs.rmSync(dir, { recursive: true, force: true });
+}

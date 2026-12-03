@@ -9,6 +9,8 @@ echo "== 端到端 =="
 python3 scripts/e2e.py
 echo "== 历史回归清单 =="
 node scripts/regress.mjs
+echo "== 路由冒烟（每个 GET 接口都打一遍，抓 500/崩进程）=="
+node scripts/routes-smoke.mjs
 echo "== 部署/安全 =="
 node scripts/selftest.mjs
 node scripts/deploy-test.mjs
