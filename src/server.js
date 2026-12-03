@@ -694,6 +694,14 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/join/cands" && req.method === "GET") {
       const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
       const d = await peersForNode(token, req.headers.host);
+      if (url.searchParams.get("debug") === "1") {
+        return json(res, 200, {
+          autoPath: !!(d.self && d.self.autoPath),
+          candidates: (d.self && d.self.p2pCandidates) || [],
+          rows: (d.self && d.self.p2pDebug) || [],
+          peers: (d.peers || []).map(x => ({ name: x.name, allowed: x.allowed, endpoint: x.endpoint })),
+        });
+      }
       const hosts = ((d.self && d.self.p2pCandidates) || []).map(x => x.host).filter(Boolean);
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
       return res.end(hosts.join(" ") + "\n");

@@ -482,6 +482,7 @@ export async function peersForNode(nodeToken, hostHeader) {
     const candidates = [];
     const directPeers = [];
     const nextChoice = {};
+    const dbg = [];     // 每台设备为什么进/不进候选，/api/join/cands?debug=1 直接看
 
     // 能承载 WireGuard 的中继：必须已经借出端口（frp UDP），否则它只是 DERP，走不了 wg
     const relayCands = db.prepare("SELECT name, addr, borrow_port FROM relays WHERE enabled = 1 AND borrow_ready = 1 AND IFNULL(borrow_port,0) > 0").all()
@@ -518,6 +519,7 @@ export async function peersForNode(nodeToken, hostHeader) {
           // 还没测到快路径：让节点去 ping（直连主机 + 中继主机），下一轮再决定
           if (usable) candidates.push({ host: dHost, name: r.name });
           for (const rl of relayCands) candidates.push({ host: rl.host, name: rl.name });
+          dbg.push({ name: r.name, host: dHost, usable, hs, rtt: dRtt, why: usable ? "候选" : "无 endpoint 或指向控制台" });
           continue;
         }
         if (cooling) continue;
@@ -537,6 +539,7 @@ export async function peersForNode(nodeToken, hostHeader) {
           addEvent("device", `${r.name} 路径切换：${label[cur.via] || cur.via} → ${label[pick.via] || pick.via}（${Math.round(pick.rtt)}ms）`, r.id);
         }
         nextChoice[r.mesh_ip] = { via: pick.via, rtt: Math.round(pick.rtt), at: tNow };
+        dbg.push({ name: r.name, host: dHost, usable, hs, rtt: dRtt, via: pick.via, why: "已选路" });
         directPeers.push({
           name: r.name, address: r.mesh_ip, publicKey: r.public_key,
           allowed: `${r.mesh_ip}/32`, routes: [], endpoint: pick.ep, via: pick.via,
@@ -574,6 +577,8 @@ export async function peersForNode(nodeToken, hostHeader) {
         consoleKey: serverPubOnly || "",
         // 让节点自己 ping 一遍这些主机，通不通由它说了算（控制台不装探针）
         p2pCandidates: candidates,
+        p2pDebug: dbg,
+        autoPath,
         fallback: fb ? {
           name: fb.name,
           publicKey: fb.public_key,
