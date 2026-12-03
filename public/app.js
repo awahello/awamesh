@@ -34,6 +34,7 @@ const ERR_HINT = [
   [/HTTP 401|not authorized/i, "凭据无效：回面板重新生成"],
   [/ENOEXEC|ENOENT/i, "容器里缺可执行文件（旧镜像？升级一版）"],
   [/timeout|ETIMEDOUT/i, "对方没响应：端口没开或对端没在听"],
+  [/ENOTFOUND|EAI_AGAIN|getaddrinfo/i, "源站域名在「控制台容器里」解析不了：私有域名请填 mesh IP，或给容器加 extra_hosts"],
   [/Cloudflare 返回 4\d\d/i, "Cloudflare 拒绝了请求：检查 Token 权限"],
 ];
 
@@ -1822,7 +1823,7 @@ async function viewSites(main) {
                 <button class="btn sm danger" data-rm="${esc(s0.id)}" data-i="${i}" title="删除这个源站">✕</button>
               </div>`).join("")}
             <div style="display:flex;gap:6px;margin-top:4px">
-              <input class="stNew" data-sid="${esc(s0.id)}" placeholder="再加一个源站，如 10.0.0.9:8080" style="flex:1;padding:6px 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
+              <input class="stNew" data-sid="${esc(s0.id)}" placeholder="再加一个源站：10.0.0.9:8080 / nas.lan:5000 / https://app.example.com" style="flex:1;padding:6px 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2)">
               <button class="btn sm" data-add="${esc(s0.id)}">＋ 增加源站</button>
             </div>
             <div style="display:flex;gap:6px;margin-top:6px;align-items:center">
