@@ -509,7 +509,10 @@ export async function peersForNode(nodeToken, hostHeader) {
 
         // 候选路径：rtt 越小越优先；中继加 8ms 惩罚，同延迟时优先直连
         const paths = [];
-        if (usable && (dRtt > 0 || hs === 1)) paths.push({ via: "direct", ep: dEp, rtt: dRtt || 1 });
+        // 只有「真的握手成功过」才允许接管路由。ping 通只代表 ICMP 能到，
+        // 跨境/代理/NAT 环境下 UDP 经常走另一条路（实测 91 KiB 发出去、0 B 回来）。
+        // 光凭 RTT 就上 /32 = 把目标打成黑洞。
+        if (usable && hs === 1) paths.push({ via: "direct", ep: dEp, rtt: dRtt || 1 });
         for (const rl of relayCands) {
           const rr = Number(p2pRtt[rl.host] || 0);
           if (rr > 0) paths.push({ via: "relay", ep: rl.ep, rtt: rr + 8, name: rl.name });
