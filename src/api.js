@@ -1763,6 +1763,32 @@ export async function ensureForwarding() {
 
 
 
+/**
+ * 自检自修：把「绑了 hub 但其实没和 hub 握过手」的节点解绑。
+ * 判定依据很硬：节点自己的 peer_health 里，hub 的公钥必须为 1。
+ * 没握过手就说明这条绑定是无效的 —— 保留它等于把节点的对端表塌缩成一条死路。
+ * 每 60 秒跑一次，所以就算有人手动绑错，最多一分钟就自动恢复。
+ */
+export function selfHealTopology() {
+  let fixed = 0;
+  let rows = [];
+  try {
+    rows = db.prepare(`SELECT id, name, hub_id, peer_health FROM devices
+                       WHERE revoked_at IS NULL AND IFNULL(hub_id,'') != ''`).all();
+  } catch { return 0; }
+  for (const r of rows) {
+    let health = {};
+    try { health = JSON.parse(r.peer_health || "{}"); } catch { /* ignore */ }
+    const peer = db.prepare("SELECT public_key FROM wg_peers WHERE device_id = ?").get(r.hub_id);
+    const ok = peer && peer.public_key && Number(health[peer.public_key] || 0) === 1;
+    if (ok) continue;
+    db.prepare("UPDATE devices SET hub_id = NULL, hub_miss = 0, hub_endpoint = NULL WHERE id = ?").run(r.id);
+    addEvent("device", `${r.name} 的 hub 绑定无效（从未握手），已自动解绑回控制台`, r.id);
+    fixed++;
+  }
+  return fixed;
+}
+
 /** 一键把拓扑退回「全部经控制台」——hub 不可用时的急救开关 */
 export function resetHubBinding() {
   const n = db.prepare("SELECT count(*) c FROM devices WHERE IFNULL(hub_id,'') != ''").get().c;

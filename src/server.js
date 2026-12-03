@@ -8,7 +8,7 @@ import { startConnector, stopConnector, connectorStatus } from "./connector.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cfg, log } from "./config.js";
-import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, effectiveEndpoint, ensureForwarding, standbyApi, standbyScript, ddnsRun, standbyKeyOk, isStandbyInstance, autoUpgradeTick } from "./api.js";
+import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, effectiveEndpoint, ensureForwarding, selfHealTopology, standbyApi, standbyScript, ddnsRun, standbyKeyOk, isStandbyInstance, autoUpgradeTick } from "./api.js";
 import { pruneSamples } from "./db.js";
 import { startProxy, probeSites } from "./proxy.js";
 import { seedIfEmpty, pruneEvents, addEvent, demoHeartbeat, clearDemo } from "./db.js";
@@ -1373,6 +1373,8 @@ server.listen(cfg.port, cfg.host, () => {
   setInterval(() => { probeTunnels().catch(() => {}); }, 60_000).unref();
   // 容器重启后 ip_forward 会复位，星型转发就断了；每 60 秒自愈一次
   setInterval(() => { ensureForwarding().catch(() => {}); }, 60_000).unref();
+  // 拓扑自愈：绑了 hub 却从没和它握过手的节点，自动解绑回控制台
+  setInterval(() => { try { selfHealTopology(); } catch { /* ignore */ } }, 60_000).unref();
   // 每 60 秒给每条 mesh 连接采一次样，保留 3 天（面板「连接记录」用）
   setInterval(() => { sampleConnections().catch(() => {}); }, 60_000).unref();
 
