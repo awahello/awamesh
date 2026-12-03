@@ -612,11 +612,8 @@ const server = http.createServer(async (req, res) => {
         lines.push(`HEALTH='${sq(data.self && data.self.healthUrl)}'`);
         // allowed 为空时不要传 allowed-ips —— 传空串等于把对端清成 (none)，回不了头
         lines.push(`setpeer() {`);
-        lines.push(`  if [ -n "$3" ]; then`);
-        lines.push(`    wg set "$IFACE" peer "$1" allowed-ips "$3" endpoint "$2" persistent-keepalive 25 2>/dev/null || true`);
-        lines.push(`  else`);
-        lines.push(`    wg set "$IFACE" peer "$1" endpoint "$2" persistent-keepalive 25 2>/dev/null || true`);
-        lines.push(`  fi`);
+        lines.push(`  [ -n "$3" ] && wg set "$IFACE" peer "$1" allowed-ips "$3" persistent-keepalive 25 2>/dev/null || true`);
+        lines.push(`  [ -n "$2" ] && wg set "$IFACE" peer "$1" endpoint "$2" 2>/dev/null || true`);
         lines.push(`}`);
         // 备用入口已经生效时，控制台那条只留自己的 /32，把整段 mesh 让给 hub
         lines.push(`CONALLOW_EFF="$CONALLOW"`);
@@ -632,8 +629,13 @@ const server = http.createServer(async (req, res) => {
         if (!x.publicKey || !allow) continue;
         // 控制台那条在「备用入口生效」时要降成 /32，具体值由上面算好的 CONALLOW_EFF 给
         const isCon = conKey && x.publicKey === conKey && fb && fb.publicKey;
-        const ep = x.endpoint && x.endpoint !== "-" ? `endpoint ${q(x.endpoint)} ` : "";
-        lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} allowed-ips ${isCon ? '"$CONALLOW_EFF"' : q(allow)} ${ep}persistent-keepalive 25 2>/dev/null || true`);
+        // allowed-ips 和 endpoint 必须分成两条命令：
+        // endpoint 写域名时，DNS 一失败 `wg set` 会整条拒绝 —— 连 allowed-ips 一起没生效，
+        // 对端就永远停在旧值（常见是 (none)），表现为「握手正常但一个包都过不去」。
+        lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} allowed-ips ${isCon ? '"$CONALLOW_EFF"' : q(allow)} persistent-keepalive 25 2>/dev/null || true`);
+        if (x.endpoint && x.endpoint !== "-") {
+          lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} endpoint ${q(x.endpoint)} 2>/dev/null || true`);
+        }
       }
       // 配置文件也要跟着改：否则节点重启会用回旧 IP，直到下一轮守护修正
       lines.push(`CONF="/etc/wireguard/$IFACE.conf"`);

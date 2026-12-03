@@ -2,6 +2,14 @@
 
 本项目遵循语义化版本；`0.x` 阶段内部结构可能调整，升级前请备份 `data/`。
 
+## 0.49.80
+- **`allowed-ips` 和 `endpoint` 拆成两条 `wg set`**。原来是一行：
+  `wg set peer X allowed-ips Y endpoint Z`。endpoint 写的是域名（`mesh.akkdiy.cn:51820`）时，
+  只要那一刻 DNS 查不到，**整条命令会被 wg 拒绝，连 allowed-ips 一起没生效** ——
+  对端就停在旧值（常见是 `(none)`），表现是「握手正常、面板在线、但一个包都过不去」。
+  现在 allowed-ips 先单独写（不依赖 DNS），endpoint 再补一条。`deploy.sh` 的安装路径同样处理。
+- 备用入口切换用的 `setpeer()` 也拆开了。
+
 ## 0.49.79
 - `/api/join/cands?debug=1` 返回选路的**每一台为什么进/不进候选**：
   `{name, host, usable, hs, rtt, via, why}`。之前候选为空只能靠猜，现在一眼看出是

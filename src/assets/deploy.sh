@@ -357,10 +357,10 @@ while read -r kind a b c _rest; do
       case "$kind" in
         PEER)
           # a=公钥 b=allowed-ips（含网关发布的网段） c=endpoint 或 -
+          # 两条分开写：endpoint 是域名时 DNS 一失败会把整条 wg set 打回，连 allowed-ips 都丢
+          [ -n "$b" ] && wg set "$IFACE" peer "$a" allowed-ips "$b" persistent-keepalive 25 2>/dev/null || true
           if [ -n "$c" ] && [ "$c" != "-" ]; then
-            wg set "$IFACE" peer "$a" allowed-ips "$b" endpoint "$c" persistent-keepalive 25 2>/dev/null || true
-          else
-            wg set "$IFACE" peer "$a" allowed-ips "$b" persistent-keepalive 25 2>/dev/null || true
+            wg set "$IFACE" peer "$a" endpoint "$c" persistent-keepalive 25 2>/dev/null || true
           fi
           ;;
         FLAG)
