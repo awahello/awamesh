@@ -681,7 +681,10 @@ const server = http.createServer(async (req, res) => {
         lines.push(`      echo "$(date) 控制台失联，已切备用入口 $FBEP" >> /var/log/awa-peers.log 2>/dev/null || true`);
         lines.push(`    fi`);
         lines.push(`  else`);
-        lines.push(`    if [ -n "$HEALTH" ] && curl -fsS --max-time 4 "$HEALTH" >/dev/null 2>&1; then`);
+        lines.push(`    # 切回条件只看握手，不看 HTTP：healthUrl 常被代理/防火墙干扰，`);
+        lines.push(`    # 失败一次就会让备用 peer 永久留在 /24 上 —— 两条 /24 抢路由 = 50% 丢包。`);
+        lines.push(`    CONFRESH=0; [ -n "$HS" ] && [ "$HS" != "0" ] && [ $((NOW-HS)) -lt 120 ] && CONFRESH=1`);
+        lines.push(`    if [ "$CONFRESH" = "1" ]; then`);
         lines.push(`      wg set "$IFACE" peer "$FBPUB" remove 2>/dev/null || true`);
         lines.push(`      setpeer "$CONPUB" "$CONEP" "$CONALLOW"`);
         lines.push(`      echo "$(date) 控制台恢复，已切回" >> /var/log/awa-peers.log 2>/dev/null || true`);
