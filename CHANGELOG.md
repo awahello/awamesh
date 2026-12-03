@@ -2,6 +2,16 @@
 
 本项目遵循语义化版本；`0.x` 阶段内部结构可能调整，升级前请备份 `data/`。
 
+## 0.49.82
+- **节点之间全断，但控制台到每台都通**。根因：只设了 `iptables -P FORWARD ACCEPT`（策略），
+  但 Docker 在 FORWARD 链头插了自己的规则，包走不到策略那一步就被 DROP。
+  实测：插上 `-i awa0 -o awa0 -j ACCEPT` 之后，usa 立刻能 ping 通 0.3（475ms）和 0.4（233ms）。
+  现在启动时插这条，并且 `ensureForwarding()` 每 60 秒检查一次（容器重启会冲掉）。
+- 全局兜底：`unhandledRejection` 只记日志不退出（后台探测失败不该把面板带走）；
+  `uncaughtException` 记完日志退出，交给 `restart: unless-stopped` 干净重启。
+- 说明：**控制台 endpoint 仍然保留域名**（`mesh.akkdiy.cn:51820`），DDNS 动态 IP 场景不受影响。
+  0.49.80 拆命令只是让 `allowed-ips` 不被 DNS 失败连累，endpoint 没有改成 IP。
+
 ## 0.49.81
 - **备用入口是死的也会把节点切过去，导致孤儿**。原来只判断「控制台 300 秒没握手就切备用」，
   从不检查备用入口是否可用。实测出现过：控制台那条被删掉、备用 hub 握手恒为 0，

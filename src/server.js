@@ -336,6 +336,17 @@ function serveStatic(res, urlPath) {
 }
 
 const joinRate = new Map();
+// 全局兜底：后台任务的一次网络失败不该把整个面板带走 —— 面板一挂，全网就瞎了。
+// 未处理的 rejection 只记日志；真正的未捕获异常记完日志后退出，
+// 交给 compose 的 restart: unless-stopped 干净重启，不留下半死不活的状态。
+process.on("unhandledRejection", (e) => {
+  try { log("[error] 未处理的 Promise 拒绝：" + ((e && e.message) || e)); } catch { /* ignore */ }
+});
+process.on("uncaughtException", (e) => {
+  try { log("[error] 未捕获异常，进程退出：" + ((e && e.stack) || e)); } catch { /* ignore */ }
+  process.exit(1);
+});
+
 const loginLimit = makeLimiter({ windowMs: 60_000, max: 5 });   // 每 IP 每分钟 5 次失败
 const apiLimit = makeLimiter({ windowMs: 60_000, max: 600 });   // 正常操作足够，挡爆破/扫描
 
@@ -905,7 +916,16 @@ async function wgBoot() {
     try {
       const { execFileSync } = await import("node:child_process");
       execFileSync("iptables", ["-P", "FORWARD", "ACCEPT"], { timeout: 2000 });
-      log("[wg] FORWARD 链策略：ACCEPT");
+      // 只改策略还不够：Docker 会在 FORWARD 链头插自己的规则，包根本走不到策略那一步。
+      // 必须显式放行 awa0 ↔ awa0，否则「控制台能 ping 通所有人，但节点之间全断」。
+      const hasRule = () => {
+        try { execFileSync("iptables", ["-C", "FORWARD", "-i", "awa0", "-o", "awa0", "-j", "ACCEPT"], { stdio: "ignore", timeout: 2000 }); return true; }
+        catch { return false; }
+      };
+      if (!hasRule()) {
+        execFileSync("iptables", ["-I", "FORWARD", "1", "-i", "awa0", "-o", "awa0", "-j", "ACCEPT"], { timeout: 2000 });
+      }
+      log("[wg] FORWARD 链策略：ACCEPT（已放行 awa0↔awa0）");
     } catch (e) {
       log("[wg] 设置 FORWARD 策略失败（可能没 iptables）：" + e.message);
     }

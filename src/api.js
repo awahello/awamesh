@@ -1733,14 +1733,28 @@ export async function syncAutoGateways() {
 
 /** 确保容器内 ip_forward 打开（重启后会复位，星型转发全靠它） */
 export async function ensureForwarding() {
+  let changed = false;
   try {
     const fs = (await import("node:fs")).default;
     if (fs.readFileSync("/proc/sys/net/ipv4/ip_forward", "utf8").trim() !== "1") {
       fs.writeFileSync("/proc/sys/net/ipv4/ip_forward", "1");
-      return true;
+      changed = true;
     }
   } catch { /* 没有权限就算了 */ }
-  return false;
+  // 每 60 秒补一次这条：容器重启、docker 重写 FORWARD 链都可能把它冲掉，
+  // 掉了的表现就是「控制台到各节点都通，节点之间全断」。
+  try {
+    const { execFileSync } = await import("node:child_process");
+    const has = () => {
+      try { execFileSync("iptables", ["-C", "FORWARD", "-i", "awa0", "-o", "awa0", "-j", "ACCEPT"], { stdio: "ignore", timeout: 2000 }); return true; }
+      catch { return false; }
+    };
+    if (!has()) {
+      execFileSync("iptables", ["-I", "FORWARD", "1", "-i", "awa0", "-o", "awa0", "-j", "ACCEPT"], { timeout: 2000 });
+      changed = true;
+    }
+  } catch { /* 没有 iptables 就算了 */ }
+  return changed;
 }
 
 
