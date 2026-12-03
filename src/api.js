@@ -1778,6 +1778,66 @@ export async function ensureForwarding() {
 
 
 
+/* ── 互通矩阵：控制台测自己到各节点的可达性，节点上报彼此握手，两者拼出全图 ── */
+const meshPing = new Map();   // mesh_ip -> { ok, rtt, at }
+
+/** 控制台逐个 ping 一遍（并行，2 秒超时），60 秒跑一次 */
+export async function probeMesh() {
+  const { exec } = await import("node:child_process");
+  const devs = db.prepare("SELECT id, mesh_ip FROM devices WHERE revoked_at IS NULL AND IFNULL(mesh_ip,'') != ''").all();
+  await Promise.all(devs.map((d) => new Promise((resolve) => {
+    if (!d.mesh_ip) return resolve();
+    exec(`ping -c 1 -W 2 ${d.mesh_ip}`, { timeout: 3500 }, (err, stdout) => {
+      const m = /time=([\d.]+)/.exec(String(stdout || ""));
+      meshPing.set(d.mesh_ip, { ok: !err && !!m, rtt: m ? Math.round(Number(m[1])) : 0, at: Date.now() });
+      resolve();
+    });
+  })));
+}
+
+/**
+ * 矩阵：a → b 走哪条、通不通。
+ * 直连只在「a 的对端表里给 b 配了 /32」且「a 报告与该公钥握手成功」时成立；
+ * 其余情况只要 a、b 都能被控制台 ping 通，就走控制台转发。
+ */
+export function meshMatrix() {
+  const devs = db.prepare(`SELECT d.id, d.name, d.mesh_ip, d.peer_health, d.path_choice, d.revoked_at,
+                                  p.public_key
+                           FROM devices d LEFT JOIN wg_peers p ON p.device_id = d.id
+                           WHERE d.revoked_at IS NULL AND IFNULL(d.mesh_ip,'') != ''
+                           ORDER BY d.mesh_ip`).all();
+  const nodes = devs.map((d) => {
+    const p = meshPing.get(d.mesh_ip);
+    return {
+      id: d.id, name: d.name, ip: d.mesh_ip, pub: d.public_key || "",
+      reach: p ? (p.ok ? "ok" : "bad") : "unknown",
+      rtt: p ? p.rtt : null,
+      at: p ? Math.round((Date.now() - p.at) / 1000) : null,
+    };
+  });
+  const links = [];
+  for (const a of devs) {
+    let health = {}, choice = {};
+    try { health = JSON.parse(a.peer_health || "{}"); } catch { /* ignore */ }
+    try { choice = JSON.parse(a.path_choice || "{}"); } catch { /* ignore */ }
+    for (const b of devs) {
+      if (a.id === b.id) continue;
+      const c = choice[b.mesh_ip];
+      const direct = c && c.via === "direct" && Number(health[b.public_key] || 0) === 1;
+      const aOk = (meshPing.get(a.mesh_ip) || {}).ok;
+      const bOk = (meshPing.get(b.mesh_ip) || {}).ok;
+      links.push({
+        from: a.mesh_ip, to: b.mesh_ip,
+        via: direct ? "direct" : (aOk && bOk ? "hub" : "down"),
+        rtt: direct ? (c.rtt || null) : null,
+        // 控制台自己到这台的可达性，用来区分「全网断」和「单台断」
+        fromOk: !!aOk, toOk: !!bOk,
+      });
+    }
+  }
+  return { nodes, links, at: Date.now() };
+}
+
 /**
  * 自检自修：把「绑了 hub 但其实没和 hub 握过手」的节点解绑。
  * 判定依据很硬：节点自己的 peer_health 里，hub 的公钥必须为 1。
@@ -3647,6 +3707,8 @@ export async function api(req, res, url, body) {
   if (url.pathname === "/api/ddns" && method === "GET") return ddnsStatus();
   if (url.pathname === "/api/ddns/config" && method === "POST") return setDdns(body || {});
   if (url.pathname === "/api/ddns/run" && method === "POST") return await ddnsRun(body?.names || "");
+
+  if (url.pathname === "/api/mesh/matrix" && method === "GET") return meshMatrix();
 
   if (url.pathname === "/api/devices" && method === "GET") {
     const devices = await be.devices();

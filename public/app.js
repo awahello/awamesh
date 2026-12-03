@@ -534,12 +534,51 @@ async function viewDevices(main) {
     ${d.total === 0 ? `<div class="card" style="margin-bottom:12px;border-color:var(--info)">
       <b>还没有设备</b><span class="muted"> · 点右上角「添加设备」生成一条授权命令，粘到 OpenWrt / Linux 上以 root 执行即可；四步图解在「设置 → 快速上手」。</span>
     </div>` : ""}
+    <div class="card" id="meshCard" style="margin-bottom:12px;display:none">
+      <div class="card-h"><b>互通矩阵</b><span id="meshMeta" class="muted"></span></div>
+      <div id="meshBody" class="muted" style="font-size:11.5px">读取中…</div>
+      <div class="muted" style="font-size:11px;margin-top:8px">
+        <span style="color:var(--ok)">■</span> 直连　<span style="color:var(--info)">■</span> 经控制台　<span style="color:var(--bad)">■</span> 不通　
+        斜线 = 同一台
+      </div>
+    </div>
     <div class="devices">
       <div class="row head"><div>设备</div><div>Mesh 地址</div><div>角色</div><div>路径</div><div>出口地址</div><div>最后在线</div><div>操作</div></div>
       <div class="rows">
         ${d.devices.map(x => rowDevice(x)).join("") || `<div class="empty">没有匹配的设备</div>`}
       </div>
     </div>`;
+  // 互通矩阵：控制台测出来 + 各节点上报的握手，拼成「谁到谁走哪条」
+  (async () => {
+    const card = main.querySelector("#meshCard");
+    if (!card) return;
+    let m = null;
+    try { m = await api("/api/mesh/matrix"); } catch { return; }
+    if (!m || !m.nodes || m.nodes.length < 2) return;
+    const idx = new Map(m.nodes.map((n, i) => [n.ip, i]));
+    const cell = (a, b) => {
+      if (a.ip === b.ip) return '<span class="muted">╲</span>';
+      const l = (m.links || []).find(x => x.from === a.ip && x.to === b.ip);
+      if (!l) return '<span class="muted">?</span>';
+      if (l.via === "direct") return `<span style="color:var(--ok)" title="直连 ${l.rtt || "?"}ms">${l.rtt || "✓"}</span>`;
+      if (l.via === "hub") return '<span style="color:var(--info)" title="经控制台转发">经</span>';
+      return `<span style="color:var(--bad)" title="${l.fromOk ? "对端不可达" : "本端不可达"}">✕</span>`;
+    };
+    const head = m.nodes.map(n => `<th style="padding:4px 6px;font-weight:500;white-space:nowrap">
+      <span class="dot ${n.reach === "ok" ? "ok" : n.reach === "bad" ? "bad" : "off"}"></span>
+      ${esc(n.name)}<div class="muted" style="font-size:10px">${esc(n.ip)}</div></th>`).join("");
+    const rows = m.nodes.map(a => `<tr>
+      <td style="padding:4px 8px;white-space:nowrap"><span class="dot ${a.reach === "ok" ? "ok" : a.reach === "bad" ? "bad" : "off"}"></span>${esc(a.name)}</td>
+      ${m.nodes.map(b => `<td style="padding:4px 6px;text-align:center">${cell(a, b)}</td>`).join("")}
+    </tr>`).join("");
+    card.style.display = "";
+    main.querySelector("#meshMeta").textContent = `${m.nodes.length} 台 · ${m.nodes.filter(n => n.reach === "ok").length} 台控制台可达`;
+    main.querySelector("#meshBody").innerHTML = `
+      <div style="overflow:auto"><table style="border-collapse:collapse;font-size:12px">
+        <tr><th></th>${head}</tr>${rows}
+      </table></div>`;
+  })();
+
   main.querySelector("#q").oninput = (e) => { S.q = e.target.value; clearTimeout(S._qt); S._qt = setTimeout(renderView, 220); };
   main.querySelectorAll("[data-filter]").forEach(b => b.onclick = () => { S.filter = b.dataset.filter; renderView(); });
   main.querySelector('[data-act="join"]').onclick = openKeyModal;
