@@ -2,7 +2,7 @@
 
 自托管的组网控制台：把 OpenWrt、Linux 机队和 Windows 收进一张网，顺手管住中继和 Cloudflare 隧道。
 
-`v0.1.0` · 单容器 · 零外部依赖 · MIT · 镜像 `ghcr.io/awahello/awamesh:latest`（amd64 / arm64）
+`v0.49.73` · 单容器 · 零外部依赖 · MIT · 镜像 `ghcr.io/awahello/awamesh:latest`（amd64 / arm64）
 
 > **它不接管你现有的东西**：你 OpenWrt 上的 WireGuard、机器上的 cloudflared 全部保留，awamesh 只做「发密钥、分地址、出配置、看状态」。
 
@@ -12,11 +12,16 @@
 
 | 能做（真实生效） | 还不能（Roadmap 里） |
 |---|---|
-| 生成真实 WireGuard 密钥、按网段分配地址，输出客户端 / 服务端 / OpenWrt 三份配置 | 自动把配置推到 OpenWrt（现在要你粘贴一次） |
-| 导入 `wg show` 输出，刷新真实在线、最近握手、直连标记 | 实时轮询 `wg show`（需要 agent 或 SSH） |
-| 中继登记、生成 derper 部署脚本、导出 headscale 风格地图 | 自动在远端执行部署脚本 |
-| 隧道登记（域名 → 内网地址）、Cloudflare 只读同步（配 Token 后） | 自动改 Cloudflare ingress / 一键回滚（v0.2） |
-| 设备改名 / 吊销、事件流、健康检查、备份 | P2P 打洞与自动中继回退（要接 Headscale） |
+| 生成真实 WireGuard 密钥、按网段分配地址，输出 Linux / OpenWrt / Windows 三份配置 | 图形化编辑已有 WireGuard 配置（只接管 awa0 这一张网） |
+| 一条命令把 OpenWrt / Linux / Windows 接进来，装完即通，不用粘贴配置 | 跨平台手机端（iOS / Android 走系统 WireGuard App） |
+| 节点每 60 秒自愈：对端表、Endpoint、保活、转发参数全部自动纠正 | 真正的多路径动态选路（现在是「最具体前缀优先」+ 备用入口接管） |
+| 星型拓扑 + 备用 hub：控制台挂了自动切备用入口，恢复后自动切回 | 打洞（NAT 穿透）要依赖 Tailscale/headscale，本机不自带 |
+| 中继（DERP）一键接入：生成脚本、下发任务、60 秒内自动卸载 | 中继流量计费/配额只做记录，不强制限速 |
+| 隧道发布到公网（Cloudflare），自动改 DNS / ingress，支持主备与直通 | 只支持 Cloudflare，其它 CDN 要自己动手 |
+| 面板内一键升级 / 自动升级（宿主 timer，不挂 docker.sock） | 回滚到指定旧版本（现在只能 `docker pull` 指定 tag） |
+| 设备改名 / 吊销 / 删除后节点自清理，事件流、健康自检、备份迁移 | 多租户（一套控制台只服务一个团队） |
+
+> 四十多个版本下来，「不能」这一列基本只剩「跨平台客户端」和「NAT 打洞」两件事 —— 其余都是可用的。
 
 ---
 
@@ -25,7 +30,8 @@
 ### 方式一：一条命令（VPS / 有 Docker 的机器）
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/awahello/awamesh/main/install.sh | sh
+curl -fsSL -o /tmp/awamesh-install.sh https://raw.githubusercontent.com/awahello/awamesh/main/install.sh \
+  && sh -n /tmp/awamesh-install.sh && sh /tmp/awamesh-install.sh
 ```
 
 脚本会：检查 Docker → 检测 18443 是否被占用（占了自动后移）→ 生成随机 `AWA_SECRET` → 写 `docker-compose.yml` → 拉镜像 → 等健康检查 → 打印面板地址与首次口令。
@@ -678,11 +684,31 @@ curl -s -b "awa_session=..." -X POST http://127.0.0.1:18443/api/backup/import \
 
 ## 更新（升级到新版本）
 
-**以后升级都用这一条，不用记版本号：**
+### 最省事：网页里点按钮（0.49.67+）
+
+**设置 → 版本与升级 → 一键升级**。旁边还能勾「自动升级」，有新版本自己排队。
+
+原理：容器不能重建自己，所以升级动作放在宿主机的一个 systemd timer 里（刻意**不挂** `docker.sock` —— 那等于把宿主 root 交给容器）。网页只写 `data/upgrade.request`，宿主每分钟看到就跑 `upgrade.sh`，页面轮询 `/api/health`，版本变了自动刷新。
+
+第一次用要先装一次代理（只装一次，幂等，可重复执行）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh | sh
+curl -fsSL -o /tmp/awa-upgrade-agent.sh https://raw.githubusercontent.com/awahello/awamesh/main/scripts/awa-upgrade-agent.sh \
+  && sh /tmp/awa-upgrade-agent.sh --dir /opt/awamesh
 ```
+
+装完 `<dir>/data/.upgrade-agent` 会出现，「一键升级」按钮才解锁。日志在 `<dir>/data/upgrade.log`。
+
+### 命令行升级
+
+**先落盘再执行**，不要用 `curl | sh`：
+
+```bash
+curl -fsSL -o /tmp/awamesh-upgrade.sh https://raw.githubusercontent.com/awahello/awamesh/main/upgrade.sh \
+  && sh -n /tmp/awamesh-upgrade.sh && sh /tmp/awamesh-upgrade.sh
+```
+
+`curl | sh` 一旦连接被掐断，`sh` 会在半行处报 `Unterminated quoted string`，**前面跑过的部分看起来像全跑完了** —— 我就踩过：脚本在 4096 字节处被截断，最后几行从来没执行过。`sh -n` 先做个语法检查，被截断立刻就能发现。
 
 它会自己找目录（当前目录 → `/opt/awamesh`）、备份 `data/`、`pull` + `--force-recreate`、等健康检查通过，最后打印「旧版本 → 新版本」和 `[wg]` 状态。加 `--dir /你的/目录` 可指定位置，`--no-backup` 跳过备份。
 
@@ -710,7 +736,7 @@ docker compose pull && docker compose up -d
 curl -s localhost:18443/api/health
 ```
 
-页面还是旧界面？静态资源带 `?v=版本号`，正常刷新就行；顽固的话 `Ctrl+Shift+R` 强刷或开无痕。**左下角显示的 `v0.3.4` 是最直接的判据。**
+页面还是旧界面？0.49.68 之前静态资源写死 `app.js?v=0.49.56`，浏览器会一直用旧前端（表现为「新功能按钮不出现」）。现在入口页由服务端渲染、`?v=` 跟着真实版本走，正常刷新即可；万一还顽固，再 `Ctrl+Shift+R`。**左下角显示的版本号是最直接的判据。**
 
 ### 从旧版本升级后要做的一次性动作
 
