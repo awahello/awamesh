@@ -601,7 +601,11 @@ async function viewDevices(main) {
       if (a.ip === b.ip) return '<span class="muted">╲</span>';
       const l = (m.links || []).find(x => x.from === a.ip && x.to === b.ip);
       if (!l) return '<span class="muted">?</span>';
-      if (l.via === "direct") return `<span style="color:var(--ok)" title="直连 ${l.rtt || "?"}ms">${l.rtt || "✓"}</span>`;
+      // rtt<=1 是「已握手但没测到延迟」的占位值（后端用 `dRtt || 1`），别显示成 1ms 骗人
+      if (l.via === "direct") {
+        const ok = l.rtt && l.rtt > 1;
+        return `<span style="color:var(--ok)" title="直连${ok ? " " + l.rtt + "ms" : "（延迟未测）"}">${ok ? l.rtt : "✓"}</span>`;
+      }
       if (l.via === "hub") return '<span style="color:var(--info)" title="经控制台转发">经</span>';
       return `<span style="color:var(--bad)" title="${l.fromOk ? "对端不可达" : "本端不可达"}">✕</span>`;
     };
