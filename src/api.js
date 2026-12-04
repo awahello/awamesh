@@ -527,7 +527,10 @@ export async function peersForNode(nodeToken, hostHeader) {
           // 保活包会触发握手 —— 通了就证明这条 UDP 路真的可用；
           // 但因为 allowed-ips 是假地址，**真实流量一个都不会走它**，仍走控制台 /24。
           // 下一轮握手成功（peer_health=1）才换成真的 /32，避免「先黑洞两分钟」。
-          if (usable && hs === 0 && !cooling && dRtt > 0) {
+          // 不再要求「ICMP 先通」才探测：跨境线路上 ICMP 和 UDP 经常不是一条路，
+          // 拿 ping 当门槛会把本来能直连的对漏掉。探测 peer 的 allowed-ips 是假地址
+          // （192.0.2.x），真实流量一个都不走它，所以「试错」是零成本的。
+          if (usable && hs === 0 && !cooling) {
             const oct = Number(String(r.mesh_ip || "").split(".").pop()) || 250;
             directPeers.push({
               name: `${r.name}（探测）`, address: r.mesh_ip, publicKey: r.public_key,
