@@ -703,7 +703,7 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/join/hit" && req.method === "POST") {
       const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
       const body = await readBody(req);
-      return json(res, 200, await updateNodeEndpoint(token, body?.endpoint, body?.port, body?.ts, body?.lan, body?.lanip, body?.ports, body?.hubRtt, body?.peerHealth, body?.p2pRtt));
+      return json(res, 200, await updateNodeEndpoint(token, body?.endpoint, body?.port, body?.ts, body?.lan, body?.lanip, body?.ports, body?.hubRtt, body?.peerHealth, body?.p2pRtt, body?.subnets));
     }
 
     const dp = p.match(/^\/dp\/((?:dp_|nt_)[a-z0-9]{8,})$/i);
@@ -1136,6 +1136,8 @@ function peersInner() {
     "  RTTS=\"$(printf '%s' \"$RTTS\" | sed 's/,$//')\"",
     "fi",
     "",
+    "# 本机 connected 网段：控制台据此判断「发布网段会不会和本机内网打架」",
+    "SUBNETS=\"$(ip -4 route show scope link 2>/dev/null | awk '{print $1}' | grep -E '^[0-9.]+/[0-9]+$' | head -20 | tr '\\n' ' ')\"",
     "# 直连候选：运行时从控制台拉一份「可以试着直连谁」，本机 ping 通才上报 RTT",
     "# （通了才值得加 /32；不通就不加，避免把流量塞进黑洞）",
     "CAND=\"$(http_get \"$SERVER/api/join/cands\" 2>/dev/null || true)\"",
@@ -1150,7 +1152,7 @@ function peersInner() {
     "# 没有公网 IP 也照常上报：endpoint 留空，控制台会用握手源地址自动学",
     "EP=\"\"",
     "if [ -n \"$PUBIP\" ]; then EP=\"$PUBIP:${PORT:-51820}\"; fi",
-    "  http_post \"$SERVER/api/join/hit\" \"{\\\"endpoint\\\":\\\"$EP\\\",\\\"ts\\\":\\\"$TSIP\\\",\\\"lan\\\":\\\"$LAN\\\",\\\"lanip\\\":\\\"$LANIP\\\",\\\"ports\\\":\\\"$LPORTS\\\",\\\"hubRtt\\\":\\\"$RTTS\\\",\\\"p2pRtt\\\":\\\"$RC\\\"}\" >/dev/null 2>&1 || true",
+    "  http_post \"$SERVER/api/join/hit\" \"{\\\"endpoint\\\":\\\"$EP\\\",\\\"ts\\\":\\\"$TSIP\\\",\\\"lan\\\":\\\"$LAN\\\",\\\"lanip\\\":\\\"$LANIP\\\",\\\"ports\\\":\\\"$LPORTS\\\",\\\"hubRtt\\\":\\\"$RTTS\\\",\\\"p2pRtt\\\":\\\"$RC\\\",\\\"subnets\\\":\\\"$SUBNETS\\\"}\" >/dev/null 2>&1 || true",
     "# (hit end)",
     "  printf '%s' \"$PH\" > /tmp/awa.ph.json 2>/dev/null || true",
     "  if [ -s /tmp/awa.ph.json ]; then",
@@ -1349,6 +1351,7 @@ server.listen(cfg.port, cfg.host, () => {
   // 互通矩阵：控制台每 60 秒 ping 一遍所有节点，供面板画图
   setInterval(() => { probeMesh().catch(() => {}); }, 60_000).unref();
   setInterval(() => { ensureRoutes().catch(() => {}); }, 60_000).unref();
+  try { startForwards(); log("[fwd] 端口映射已启动"); } catch (e) { log("[fwd] 启动失败：" + e.message); }
   setTimeout(() => { ensureRoutes().catch(() => {}); }, 6000).unref();
   setTimeout(() => { probeMesh().catch(() => {}); }, 4000).unref();
   // 每 60 秒给每条 mesh 连接采一次样，保留 3 天（面板「连接记录」用）

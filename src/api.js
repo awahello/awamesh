@@ -13,6 +13,7 @@ import { startConnector, connectorStatus } from "./connector.js";
 import { listSites, probeSites, proxyStatus, parseTargets, pickTarget, startProxy, stopProxy, setRewriteInternal, setForceHttps, setKeepHost, setCompatMode, healthOf } from "./proxy.js";
 import { startFrps, stopFrps, frpsStatus, frpcTemplate } from "./frps.js";
 import { startFrpc, stopFrpc, frpcStatus } from "./outbound.js";
+import { listForwards, addForward, removeForward } from "./forward.js";
 
 const r = (n, d = 0) => Math.round(n * 10 ** d) / 10 ** d;
 
@@ -596,7 +597,11 @@ export async function peersForNode(nodeToken, hostHeader) {
         consoleKey: serverPubOnly || "",
         // 网关发布出去的网段：节点侧必须自己 `ip route replace X dev awa0`，
         // 因为 `wg set allowed-ips` 只改加密路由，不碰内核路由表（wg-quick 才会加）。
-        routeNets: [...new Set(routes)].filter((n) => n && n !== String(cfg.meshCidr || "10.88.0.0/24")),
+        // 与节点自身 connected 网段重叠的发布网段不下发：
+        // 例：openwrt 发布 10.0.0.0/16，而 Oracle 节点自己的内网就是 10.0.0.0/24，
+        // 硬塞一条 /16 会把这些节点对同 VCN 其他子网的访问全部劫持进隧道。
+        routeNets: [...new Set(routes)].filter((n) => n && n !== String(cfg.meshCidr || "10.88.0.0/24")
+          && !splitRoutes(self.local_nets || "").some((l) => netsOverlap(l, n))),
         // 让节点自己 ping 一遍这些主机，通不通由它说了算（控制台不装探针）
         p2pCandidates: candidates,
         p2pDebug: dbg,
@@ -652,7 +657,7 @@ export async function peersForNode(nodeToken, hostHeader) {
 }
 
 /** 节点每次刷新时顺带上报自己的 endpoint（公网 IP 可能变） */
-export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCidr, lanIp, listenPorts, hubRtt, peerHealth, p2pRtt) {
+export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCidr, lanIp, listenPorts, hubRtt, peerHealth, p2pRtt, subnets) {
   const hash = crypto.createHash("SHA256").update(String(nodeToken || "")).digest("hex");
   const self = db.prepare("SELECT * FROM devices WHERE node_token = ?").get(hash);
   if (!self) throw Object.assign(new Error("节点凭据无效"), { status: 401 });
@@ -667,6 +672,15 @@ export async function updateNodeEndpoint(nodeToken, endpoint, port, tsIp, lanCid
     if (before !== (v || "")) syncAutoGateways().catch(() => {});
   }
 
+  if (subnets) {
+    // 节点自己报上来的 connected 网段（ip route show scope link），
+    // 用来判断「发布的网段会不会和它本机内网打架」—— 只有节点知道自己的内网。
+    const clean = String(subnets).split(/[\s,]+/)
+      .map((x) => x.trim())
+      .filter((x) => /^\d+\.\d+\.\d+\.\d+\/\d+$/.test(x))
+      .slice(0, 20);
+    db.prepare("UPDATE devices SET local_nets = ? WHERE id = ?").run(clean.join(","), self.id);
+  }
   if (p2pRtt) {
     // 节点上报的是 "host:rtt,host:rtt"（故意不用 JSON：省掉一层 shell 转义）
     const clean = {};
@@ -1802,6 +1816,23 @@ export async function probeMesh() {
   })));
 }
 
+/** 两个 IPv4 CIDR 是否有交集（只处理 v4，够用了） */
+export function netsOverlap(a, b) {
+  const parse = (c) => {
+    const [ip, len] = String(c).split("/");
+    const n = Number(len);
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip) || !(n >= 0 && n <= 32)) return null;
+    const v = ip.split(".").reduce((acc, x) => (acc << 8) + Number(x), 0) >>> 0;
+    const mask = n === 0 ? 0 : (0xffffffff << (32 - n)) >>> 0;
+    return { net: (v & mask) >>> 0, mask, n };
+  };
+  const x = parse(a), y = parse(b);
+  if (!x || !y) return false;
+  const m = Math.min(x.n, y.n);
+  const mask = m === 0 ? 0 : (0xffffffff << (32 - m)) >>> 0;
+  return ((x.net & mask) >>> 0) === ((y.net & mask) >>> 0);
+}
+
 /**
  * 全网体检：把今晚踩过的坑逐条变成断言。
  * 只读 DB + 控制台自己的 wg dump，不发探测包（矩阵那边已经每 60 秒 ping 一次）。
@@ -1865,6 +1896,23 @@ export function auditFleet() {
         title: `${d.name} 只有 HTTP 通，隧道没握上手`,
         detail: "面板会显示「在线」，但它的 mesh 地址 ping 不通，别的节点也到不了它。",
         hint: "常见原因：UDP 被拦 / endpoint 变了 / allowed-ips 被清空。去那台看 wg show",
+      });
+    }
+  }
+
+  // ③.5 发布网段与某台节点自己的内网重叠 —— 云厂商 VCN 撞车的典型场景
+  for (const d of devs) {
+    const local = splitRoutes(d.local_nets || "");
+    if (!local.length) continue;
+    for (const net of published) {
+      if (net === mesh) continue;
+      const hit = local.find((l) => netsOverlap(l, net));
+      if (!hit) continue;
+      issues.push({
+        code: "net-vs-local", level: "warn", fixable: false, id: d.id,
+        title: `${d.name} 无法访问发布网段 ${net}`,
+        detail: `这台机器自己的内网是 ${hit}，与 ${net} 重叠。内核会先按本地网段走，包不会进隧道。`,
+        hint: "已自动跳过：不会向它下发这条路由（避免劫持它原有的内网访问）。要访问请改网关的 LAN 网段，或用端口映射",
       });
     }
   }
@@ -3844,6 +3892,11 @@ export async function api(req, res, url, body) {
   if (url.pathname === "/api/ddns/config" && method === "POST") return setDdns(body || {});
   if (url.pathname === "/api/ddns/run" && method === "POST") return await ddnsRun(body?.names || "");
 
+  if (url.pathname === "/api/forward" && method === "GET") return { list: listForwards() };
+  if (url.pathname === "/api/forward" && method === "POST") {
+    if (body?.remove) return { list: removeForward(body.remove) };
+    return { list: addForward({ port: body?.port, target: body?.target }) };
+  }
   if (url.pathname === "/api/mesh/matrix" && method === "GET") return meshMatrix();
   if (url.pathname === "/api/audit" && method === "GET") return auditFleet();
   if (url.pathname === "/api/audit/fix" && method === "POST") return auditFix(body?.pub);

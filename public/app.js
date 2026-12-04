@@ -2525,6 +2525,23 @@ async function viewSettings(main) {
 
       </div>
 
+        <div class="group-title">端口映射（访问网关后面的机器）</div>
+        <div class="card">
+          <div class="card-h"><b>从 mesh 转发到内网</b><span>冲突网段的替代方案</span></div>
+          <p class="dim" style="font-size:11px;margin:0 0 8px">
+            当某个节点因为「自己的内网和发布网段重叠」访问不到网关后面的机器时，
+            在这里开一个口子：配 <code>10.88.0.1:本端口 → 内网IP:端口</code>，
+            任意节点访问 <code>http://10.88.0.1:本端口</code> 即可。
+          </p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input id="fwdPort" placeholder="本端口 8090" style="width:120px;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text)">
+            <span class="dim">→</span>
+            <input id="fwdTarget" placeholder="10.0.0.109:80" style="flex:1;min-width:180px;padding:7px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text)">
+            <button class="btn primary" id="fwdAdd">添加</button>
+          </div>
+          <div id="fwdList" style="margin-top:10px;font-size:12px"></div>
+        </div>
+
         <div class="group-title">发布到公网</div>
         <div class="card-h"><b>Cloudflare</b><span>${cf.tokenSet ? "已配置 " + esc(cf.tokenHint) : "未配置"}</span></div>
         ${guideBox({
@@ -2947,6 +2964,38 @@ async function viewSettings(main) {
     } catch (e) { toast(e.message, true); }
     finally { ddnsBtn.disabled = false; }
   };
+  // 端口映射
+  const renderFwd = (list) => {
+    const box = main.querySelector("#fwdList");
+    if (!box) return;
+    box.innerHTML = (list || []).length
+      ? list.map((f) => `<div style="display:flex;align-items:center;gap:8px;padding:4px 0">
+          <span class="mono" style="font-size:11.5px">10.88.0.1:${f.port} → ${esc(f.target)}</span>
+          <span class="${f.active ? "tag ok" : "tag"}">${f.active ? "生效" : "未启动"}</span>
+          <button class="btn sm" data-fwddel="${f.port}">删除</button>
+        </div>`).join("")
+      : '<span class="dim">还没有映射</span>';
+    box.querySelectorAll("[data-fwddel]").forEach((b) => {
+      b.onclick = async () => {
+        const r = await api("/api/forward", { method: "POST", body: JSON.stringify({ remove: b.dataset.fwddel }) });
+        renderFwd(r.list);
+      };
+    });
+  };
+  api("/api/forward").then((r) => renderFwd(r.list)).catch(() => {});
+  main.querySelector("#fwdAdd").onclick = async () => {
+    try {
+      const r = await api("/api/forward", { method: "POST", body: JSON.stringify({
+        port: main.querySelector("#fwdPort").value.trim(),
+        target: main.querySelector("#fwdTarget").value.trim(),
+      }) });
+      main.querySelector("#fwdPort").value = "";
+      main.querySelector("#fwdTarget").value = "";
+      renderFwd(r.list);
+      toast("已添加");
+    } catch (e) { toast(e.message, true); }
+  };
+
   main.querySelector("#saveNet").onclick = async () => {
     try {
       await api("/api/settings", {
