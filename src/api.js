@@ -2,6 +2,7 @@ import { cfg, secret as appSecret } from "./config.js";
 import { db, now, setting, listRelays, listTunnels, listEvents, addEvent } from "./db.js";
 import { backend } from "./backends/index.js";
 import { cfApi as cf, cfEnabled, cfToken, setCfToken, cfAccount, setCfAccount, listAccounts, pingAccount, listTunnels as cfListTunnels, toRows, ensureTunnel, pickTunnel, listTunnelsRaw, publishIngress, zoneFor, pointDns, ensureDnsFor, deleteDnsFor, removeIngress, tunnelToken, listZones, purgeCacheFor } from "./cloudflare.js";
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import http from "node:http";
 import fs from "node:fs";
@@ -1799,6 +1800,117 @@ export async function probeMesh() {
       resolve();
     });
   })));
+}
+
+/**
+ * 全网体检：把今晚踩过的坑逐条变成断言。
+ * 只读 DB + 控制台自己的 wg dump，不发探测包（矩阵那边已经每 60 秒 ping 一次）。
+ * 返回的每条 issue 都带 code，前端按 code 决定能不能「一键修」。
+ */
+export function auditFleet() {
+  const issues = [];
+  const mesh = String(cfg.meshCidr || "10.88.0.0/24");
+  const devs = db.prepare(`SELECT d.id, d.name, d.mesh_ip, d.routes, d.peer_health, d.peer_fail,
+                                  d.last_seen, d.last_hit, d.revoked_at, p.public_key, p.endpoint
+                           FROM devices d LEFT JOIN wg_peers p ON p.device_id = d.id
+                           WHERE d.revoked_at IS NULL ORDER BY d.mesh_ip`).all();
+
+  let dump = [];
+  try {
+    const out = execFileSync("wg", ["show", "awa0", "dump"], { timeout: 3000 }).toString().trim().split("\n");
+    dump = out.slice(1).filter(Boolean).map((l) => {
+      const f = l.split("\t");
+      return { pub: f[0], endpoint: f[2] || "", allowed: f[3] || "", hs: Number(f[4] || 0), rx: Number(f[5] || 0), tx: Number(f[6] || 0) };
+    });
+  } catch { /* 没有 wg 就只做 DB 检查 */ }
+
+  const byPub = new Map(dump.map((p) => [p.pub, p]));
+  const published = [...new Set(devs.flatMap((d) => splitRoutes(d.routes)))];
+
+  // ① 死 peer：发了很多、一个字节都没回来 → 这条路是黑洞
+  for (const p of dump) {
+    if (p.rx === 0 && p.tx > 100 * 1024) {
+      const d = devs.find((x) => x.public_key === p.pub);
+      issues.push({
+        code: "dead-peer", level: "error", fixable: true, pub: p.pub,
+        title: `${d ? d.name : p.pub.slice(0, 12)} 的对端只发不收`,
+        detail: `发出 ${Math.round(p.tx / 1024)} KiB，收到 0 B。这条路的包全部丢失。`,
+        hint: "删掉它，让流量走控制台（60 秒内会重新评估）",
+      });
+    }
+  }
+
+  // ② 控制台的 peer 表里缺发布网段 → 转发不了（网关后面的机器不可达）
+  for (const net of published) {
+    if (!dump.some((p) => p.allowed.split(",").map((x) => x.trim()).includes(net))) {
+      issues.push({
+        code: "route-missing", level: "error", fixable: false, net,
+        title: `发布的网段 ${net} 没有对应路由`,
+        detail: "控制台不知道往哪转发这个网段，网关后面的机器一定不可达。",
+        hint: "点设备页「同步状态」，或等 60 秒；若仍缺失，检查该设备的「发布的网段」是否保存成功",
+      });
+    }
+  }
+
+  // ③ 隧道不通但 HTTP 在线 —— 面板显示「在线」最容易骗人
+  const nowS = Math.floor(Date.now() / 1000);
+  for (const d of devs) {
+    if (!d.public_key || !d.mesh_ip) continue;
+    const p = byPub.get(d.public_key);
+    const hs = p ? p.hs : 0;
+    const httpFresh = d.last_hit && nowS - d.last_hit < 180;
+    if (httpFresh && (!hs || nowS - hs > 300)) {
+      issues.push({
+        code: "http-only", level: "warn", fixable: false, id: d.id,
+        title: `${d.name} 只有 HTTP 通，隧道没握上手`,
+        detail: "面板会显示「在线」，但它的 mesh 地址 ping 不通，别的节点也到不了它。",
+        hint: "常见原因：UDP 被拦 / endpoint 变了 / allowed-ips 被清空。去那台看 wg show",
+      });
+    }
+  }
+
+  // ④ 发布网段与 mesh 自己重叠（会让节点路由指向自己）
+  for (const net of published) {
+    if (net === mesh) continue;
+    const [na, nb] = net.split("/");
+    if (mesh.startsWith(na.split(".").slice(0, 2).join(".") + ".")) {
+      issues.push({
+        code: "net-overlap", level: "error", fixable: false, net,
+        title: `发布网段 ${net} 与 mesh ${mesh} 可能重叠`,
+        detail: "重叠时节点会把 mesh 流量导进网关，形成环路。",
+        hint: "换一个网段（建议 192.168.x.x）",
+      });
+    }
+  }
+
+  // ⑤ 同一台设备的对端表里出现两个相同前缀（今天的 50% 丢包）
+  for (const d of devs) {
+    const p = byPub.get(d.public_key);
+    if (!p) continue;
+    const list = p.allowed.split(",").map((x) => x.trim()).filter(Boolean);
+    if (new Set(list).size !== list.length) {
+      issues.push({
+        code: "dup-allowed", level: "error", fixable: false, id: d.id,
+        title: `${d.name} 的对端表里有重复前缀`,
+        detail: "同一前缀两条路由，内核随机选，表现为 50% 丢包。",
+        hint: "点「同步状态」重下发；仍存在请贴 wg show awa0 allowed-ips",
+      });
+    }
+  }
+
+  return { issues, at: nowS, devices: devs.length, peers: dump.length };
+}
+
+/** 只做「删掉死 peer」这一种自动修复，其余交给人工判断 */
+export function auditFix(pub) {
+  if (!/^[A-Za-z0-9+/]{42,44}=?$/.test(String(pub || ""))) throw new Error("公钥格式不对");
+  try {
+    execFileSync("wg", ["set", "awa0", "peer", pub, "remove"], { timeout: 3000 });
+    addEvent("settings", `体检修复：删除死 peer ${pub.slice(0, 10)}…`);
+    return { ok: true };
+  } catch (e) {
+    throw new Error("删除失败：" + e.message);
+  }
 }
 
 /**
@@ -3733,6 +3845,8 @@ export async function api(req, res, url, body) {
   if (url.pathname === "/api/ddns/run" && method === "POST") return await ddnsRun(body?.names || "");
 
   if (url.pathname === "/api/mesh/matrix" && method === "GET") return meshMatrix();
+  if (url.pathname === "/api/audit" && method === "GET") return auditFleet();
+  if (url.pathname === "/api/audit/fix" && method === "POST") return auditFix(body?.pub);
 
   if (url.pathname === "/api/devices" && method === "GET") {
     const devices = await be.devices();

@@ -534,6 +534,10 @@ async function viewDevices(main) {
     ${d.total === 0 ? `<div class="card" style="margin-bottom:12px;border-color:var(--info)">
       <b>还没有设备</b><span class="muted"> · 点右上角「添加设备」生成一条授权命令，粘到 OpenWrt / Linux 上以 root 执行即可；四步图解在「设置 → 快速上手」。</span>
     </div>` : ""}
+    <div class="card" id="auditCard" style="margin-bottom:12px;display:none">
+      <div class="card-h"><b>体检</b><span id="auditMeta" class="muted"></span></div>
+      <div id="auditBody"></div>
+    </div>
     <div class="card" id="meshCard" style="margin-bottom:12px;display:none">
       <div class="card-h"><b>互通矩阵</b><span id="meshMeta" class="muted"></span></div>
       <div id="meshBody" class="muted" style="font-size:11.5px">读取中…</div>
@@ -548,7 +552,44 @@ async function viewDevices(main) {
         ${d.devices.map(x => rowDevice(x)).join("") || `<div class="empty">没有匹配的设备</div>`}
       </div>
     </div>`;
-  // 互通矩阵：控制台测出来 + 各节点上报的握手，拼成「谁到谁走哪条」
+  // 体检：把「今晚踩过的坑」逐条断言，能修的给按钮
+  (async () => {
+    const card = main.querySelector("#auditCard");
+    if (!card) return;
+    let a = null;
+    try { a = await api("/api/audit"); } catch { return; }
+    if (!a) return;
+    card.style.display = "";
+    const list = a.issues || [];
+    main.querySelector("#auditMeta").textContent = list.length
+      ? `${list.length} 个问题 · ${a.devices} 台设备`
+      : `${a.devices} 台设备 · 未发现异常`;
+    if (!list.length) {
+      main.querySelector("#auditBody").innerHTML =
+        '<div style="color:var(--ok);font-size:12px">✓ 对端表、发布网段、隧道握手都正常</div>';
+      return;
+    }
+    const lv = (x) => x === "error" ? "var(--bad)" : "var(--warn)";
+    main.querySelector("#auditBody").innerHTML = list.map((it, i) => `
+      <div style="border-left:3px solid ${lv(it.level)};padding:6px 10px;margin:8px 0;background:var(--surface-2);border-radius:6px">
+        <div style="font-size:12.5px;font-weight:600">${esc(it.title)}</div>
+        <div class="muted" style="font-size:11.5px;margin-top:3px">${esc(it.detail)}</div>
+        <div style="font-size:11.5px;margin-top:4px">→ ${esc(it.hint || "")}</div>
+        ${it.fixable ? `<div style="margin-top:6px"><button class="btn sm" data-auditfix="${i}">一键修复</button></div>` : ""}
+      </div>`).join("");
+    main.querySelectorAll("[data-auditfix]").forEach((b) => {
+      b.onclick = async () => {
+        const it = list[Number(b.dataset.auditfix)];
+        try {
+          await api("/api/audit/fix", { method: "POST", body: JSON.stringify({ pub: it.pub }) });
+          toast("已删除死 peer");
+          renderView();
+        } catch (e) { toast(e.message, true); }
+      };
+    });
+  })();
+
+  // 互通矩阵：控制台测出来 + 各节点上报的握手，拼成「谁到谁走哪条」  // 互通矩阵：控制台测出来 + 各节点上报的握手，拼成「谁到谁走哪条」
   (async () => {
     const card = main.querySelector("#meshCard");
     if (!card) return;

@@ -621,6 +621,7 @@ const server = http.createServer(async (req, res) => {
       // 控制台相关的变量一律无条件定义（以前放在「有备用入口」的分支里，
       // 没有 hub 的节点连 CONEP 都没有，配置文件里的 Endpoint 就永远不更新）。
       const con = (data.peers || []).find(x => x.name === "控制台") || {};
+      const conKey = String((data.self && data.self.consoleKey) || "");
       const sq = (v) => String(v || "").replace(/'/g, "'\\''");
       lines.push(`CONPUB='${sq(con.publicKey)}'`);
       lines.push(`CONEP='${sq(con.endpoint)}'`);
@@ -655,9 +656,9 @@ const server = http.createServer(async (req, res) => {
       // 只有确实拿到了对端列表 + 拿得到控制台自己的公钥时才清理；
       // 否则列表里可能缺「控制台」那条，清理循环会把节点唯一能回控制台的对端删掉 —— 整台从此失联（0.49.63）
       if (data.peers.length && conKey) {
-        // KEEP 必须带上备用入口的公钥，否则清理循环会把刚切过去的 hub 删掉，
-        // 下一轮又加回来 —— 每 60 秒抖一次，永远握不上手。
-        lines.push(`KEEP="${data.peers.map(x => x.publicKey).join(" ")} ${conKey} ${fb ? fb.publicKey : ""}"`);
+        // KEEP 只保留本次下发的对端 + 控制台自己的公钥。
+        // 以前还拼了备用入口的公钥，导致切过去的 hub 永远不被清理 —— 双 /24 死锁（0.49.89 已移除该逻辑）。
+        lines.push(`KEEP="${data.peers.map(x => x.publicKey).join(" ")} ${conKey}"`);
         lines.push(`if [ -n "$KEEP" ]; then`);
         lines.push(`  for p in $(wg show "$IFACE" peers 2>/dev/null); do`);
         lines.push(`    case " $KEEP " in *" $p "*) ;; *) wg set "$IFACE" peer "$p" remove 2>/dev/null || true ;; esac`);
