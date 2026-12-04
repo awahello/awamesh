@@ -576,7 +576,19 @@ const server = http.createServer(async (req, res) => {
         // 网关发布出去的网段：必须在内核路由表里指向 awa0，
         // 否则 `ip route get` 会走默认网关（公网），包根本进不了隧道。
         `ROUTENETS=${q((data.self.routeNets || []).join(" "))}`,
-        `for NET in $ROUTENETS; do [ -n "$NET" ] && ip route replace "$NET" dev "$IFACE" 2>/dev/null || true; done`,
+        // 路由要「可回收」：记下我们加过哪些，本轮不再需要的就删掉。
+        // 否则一旦某轮误判（比如节点还没上报本机网段），错的路由会永久留在机器上 ——
+        // 0.49.96 就给 openwrt 下发过它自己的 LAN 网段，导致家里整个断网。
+        `ROUTEFILE=/tmp/awa.routes`,
+        `touch "$ROUTEFILE" 2>/dev/null || true`,
+        `for OLD in $(cat "$ROUTEFILE" 2>/dev/null); do`,
+        `  case " $ROUTENETS " in *" $OLD "*) ;; *) ip route del "$OLD" dev "$IFACE" 2>/dev/null || true ;; esac`,
+        `done`,
+        `for NET in $ROUTENETS; do`,
+        `  [ -n "$NET" ] || continue`,
+        `  ip route replace "$NET" dev "$IFACE" 2>/dev/null || true`,
+        `done`,
+        `printf '%s\\n' $ROUTENETS > "$ROUTEFILE" 2>/dev/null || true`,
         `command -v wg >/dev/null 2>&1 || exit 0`,
         `[ "$FWD" = 1 ] && { sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true; }`,
         `if [ "$FWD" = 1 ] && command -v iptables >/dev/null 2>&1; then`,

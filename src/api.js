@@ -600,10 +600,17 @@ export async function peersForNode(nodeToken, hostHeader) {
         // 与节点自身 connected 网段重叠的发布网段不下发：
         // 例：openwrt 发布 10.0.0.0/16，而 Oracle 节点自己的内网就是 10.0.0.0/24，
         // 硬塞一条 /16 会把这些节点对同 VCN 其他子网的访问全部劫持进隧道。
-        // /32 主机路由永远下发：它比节点自己的 connected /24 更具体，能压过本地网段。
-        // 只有「整段」与本地网段重叠时才跳过（那会把对方 VCN 其他子网一并劫持）。
-        routeNets: [...new Set(routes)].filter((n) => n && n !== String(cfg.meshCidr || "10.88.0.0/24")
-          && (n.endsWith("/32") || !splitRoutes(self.local_nets || "").some((l) => netsOverlap(l, n)))),
+        // 下发「要进隧道的网段」有三条硬规则（0.49.97 事故后定的）：
+        // 1) 节点还没上报本机网段时，**一条都不下发** —— 宁可少一条路由，也不能把别人的 LAN 指进隧道；
+        //    曾经就是这一步没保守，给 openwrt 自己下发了它自己的 LAN 网段，家里整个断网。
+        // 2) /32 主机路由可以下发：比节点自己的 connected /24 更具体，压得过。
+        // 3) 整段只要和本机任一网段重叠就跳过（会劫持对方 VCN / LAN）。
+        routeNets: (() => {
+          const mine = splitRoutes(self.local_nets || "");
+          if (!mine.length) return [];           // 规则 1：未知就不动
+          return [...new Set(routes)].filter((n) => n && n !== String(cfg.meshCidr || "10.88.0.0/24")
+            && (n.endsWith("/32") || !mine.some((l) => netsOverlap(l, n))));
+        })(),
         // 让节点自己 ping 一遍这些主机，通不通由它说了算（控制台不装探针）
         p2pCandidates: candidates,
         p2pDebug: dbg,
