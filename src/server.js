@@ -572,10 +572,19 @@ const server = http.createServer(async (req, res) => {
         `IFACE="\${IFACE:-awa0}"`,
         `SELF_IP=${q(data.self.address)}`,
         `FWD=${roles.includes("gateway") || roles.includes("hub") ? 1 : 0}`,
+        `LANNETS=${q((data.self.routes || []).join(" "))}`,
         `command -v wg >/dev/null 2>&1 || exit 0`,
         `[ "$FWD" = 1 ] && { sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true; }`,
         `if [ "$FWD" = 1 ] && command -v iptables >/dev/null 2>&1; then`,
         `  iptables -C FORWARD -i "$IFACE" -o "$IFACE" -j ACCEPT 2>/dev/null || iptables -I FORWARD -i "$IFACE" -o "$IFACE" -j ACCEPT 2>/dev/null || true`,
+        // 网关角色还要「进出本机」和「回程 NAT」，否则 LAN 里的机器收到源地址为 10.88.0.x 的包，
+        // 却不知道 10.88.0.0/24 怎么走 —— 表现就是「能 ping 通网关，ping 不通网关后面的机器」。
+        `  iptables -C FORWARD -i "$IFACE" -j ACCEPT 2>/dev/null || iptables -I FORWARD -i "$IFACE" -j ACCEPT 2>/dev/null || true`,
+        `  iptables -C FORWARD -o "$IFACE" -j ACCEPT 2>/dev/null || iptables -I FORWARD -o "$IFACE" -j ACCEPT 2>/dev/null || true`,
+        `  for NET in $LANNETS; do`,
+        `    [ -n "$NET" ] || continue`,
+        `    iptables -t nat -C POSTROUTING -s "$NET" -o "$IFACE" -j MASQUERADE 2>/dev/null || iptables -t nat -I POSTROUTING -s "$NET" -o "$IFACE" -j MASQUERADE 2>/dev/null || true`,
+        `  done`,
         `fi`,
       ];
       if (roles.includes("hub")) {
