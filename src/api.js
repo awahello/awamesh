@@ -608,7 +608,11 @@ export async function peersForNode(nodeToken, hostHeader) {
         routeNets: (() => {
           const mine = splitRoutes(self.local_nets || "");
           if (!mine.length) return [];           // 规则 1：未知就不动
+          // 规则 0：自己发布的网段绝不能发回给自己 —— 否则它的流量会指向 awa0 再绕回自己，成环。
+          // （openwrt 发布 10.0.0.109/32 时，它自己也会收到这条，然后 ping 不通自己的 LAN 设备）
+          const own = new Set(splitRoutes(self.routes || ""));
           return [...new Set(routes)].filter((n) => n && n !== String(cfg.meshCidr || "10.88.0.0/24")
+            && !own.has(n)
             && (n.endsWith("/32") || !mine.some((l) => netsOverlap(l, n))));
         })(),
         // 让节点自己 ping 一遍这些主机，通不通由它说了算（控制台不装探针）
