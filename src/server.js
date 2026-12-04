@@ -605,45 +605,29 @@ const server = http.createServer(async (req, res) => {
         lines.push(`CONEP='${String(conPeer.endpoint).replace(/'/g, "'\\''")}'`);
       }
 
-      // 备用入口（第二服务端）的变量必须在「下发对端」之前就定好：
-      // 整段 mesh 同一时刻只能挂在一个对端上，否则内核按最近添加/最具体的规则选，
-      // 会出现「两个 peer 都声称 10.88.0.0/24」——一台设备 ping 得通、另一台全丢。
-      const conKey = String((data.self && data.self.consoleKey) || "");
-      const fb = data.self && data.self.fallback;
+      // 控制台相关的变量一律无条件定义（以前放在「有备用入口」的分支里，
+      // 没有 hub 的节点连 CONEP 都没有，配置文件里的 Endpoint 就永远不更新）。
       const con = (data.peers || []).find(x => x.name === "控制台") || {};
-      if (fb && fb.publicKey && fb.endpoint) {
-        const sq = (v) => String(v || "").replace(/'/g, "'\\''");
-        lines.push(`FBPUB='${sq(fb.publicKey)}'`);
-        lines.push(`FBEP='${sq(fb.endpoint)}'`);
-        lines.push(`FBALLOW='${sq(fb.allowed)}'`);
-        lines.push(`CONPUB='${sq(con.publicKey)}'`);
-        lines.push(`CONEP='${sq(con.endpoint)}'`);
-        lines.push(`CONALLOW='${sq(con.allowed)}'`);
-        lines.push(`CONIP='${sq(con.address)}'`);
-        lines.push(`HEALTH='${sq(data.self && data.self.healthUrl)}'`);
-        // allowed 为空时不要传 allowed-ips —— 传空串等于把对端清成 (none)，回不了头
-        lines.push(`setpeer() {`);
-        lines.push(`  [ -n "$3" ] && wg set "$IFACE" peer "$1" allowed-ips "$3" persistent-keepalive 25 2>/dev/null || true`);
-        lines.push(`  [ -n "$2" ] && wg set "$IFACE" peer "$1" endpoint "$2" 2>/dev/null || true`);
-        lines.push(`}`);
-        // 备用入口已经生效时，控制台那条只留自己的 /32，把整段 mesh 让给 hub
-        lines.push(`CONALLOW_EFF="$CONALLOW"`);
-        lines.push(`if [ -n "$FBPUB" ] && [ -n "$CONIP" ] && wg show "$IFACE" peers 2>/dev/null | grep -qx "$FBPUB"; then`);
-        lines.push(`  CONALLOW_EFF="$CONIP/32"`);
-        lines.push(`fi`);
-      }
+      const sq = (v) => String(v || "").replace(/'/g, "'\\''");
+      lines.push(`CONPUB='${sq(con.publicKey)}'`);
+      lines.push(`CONEP='${sq(con.endpoint)}'`);
+      lines.push(`CONALLOW='${sq(con.allowed)}'`);
+      lines.push(`CONIP='${sq(con.address)}'`);
+      lines.push(`HEALTH='${sq(data.self && data.self.healthUrl)}'`);
+      lines.push(`setpeer() {`);
+      lines.push(`  [ -n "$3" ] && wg set "$IFACE" peer "$1" allowed-ips "$3" persistent-keepalive 25 2>/dev/null || true`);
+      lines.push(`  [ -n "$2" ] && wg set "$IFACE" peer "$1" endpoint "$2" 2>/dev/null || true`);
+      lines.push(`}`);
       for (const x of data.peers) {
         // allowed 为空绝不能下发：`wg set peer X allowed-ips ''` 会把这个对端
         // 的 AllowedIPs 清成 (none)，之后从它进来的包全被丢掉，面板上看握手还是新的
         // —— 曾经就是酱紫把 10.88.0.3 变成「能握手但 ping 不通」的。
         const allow = String(x.allowed || "").trim();
         if (!x.publicKey || !allow) continue;
-        // 控制台那条在「备用入口生效」时要降成 /32，具体值由上面算好的 CONALLOW_EFF 给
-        const isCon = conKey && x.publicKey === conKey && fb && fb.publicKey;
         // allowed-ips 和 endpoint 必须分成两条命令：
         // endpoint 写域名时，DNS 一失败 `wg set` 会整条拒绝 —— 连 allowed-ips 一起没生效，
         // 对端就永远停在旧值（常见是 (none)），表现为「握手正常但一个包都过不去」。
-        lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} allowed-ips ${isCon ? '"$CONALLOW_EFF"' : q(allow)} persistent-keepalive 25 2>/dev/null || true`);
+        lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} allowed-ips ${q(allow)} persistent-keepalive 25 2>/dev/null || true`);
         if (x.endpoint && x.endpoint !== "-") {
           lines.push(`wg set "$IFACE" peer ${q(x.publicKey)} endpoint ${q(x.endpoint)} 2>/dev/null || true`);
         }
@@ -667,40 +651,10 @@ const server = http.createServer(async (req, res) => {
         lines.push(`  done`);
         lines.push(`fi`);
       }
-      // 控制台失联 → 自动切到备用入口（hub）；恢复且 HTTP 健康 → 切回。
-      // 变量和 setpeer 在上面「下发对端」之前就定义好了，这里只做切换动作。
-      if (fb && fb.publicKey && fb.endpoint) {
-        lines.push(`if [ -n "$FBPUB" ] && [ -n "$FBEP" ] && [ -n "$CONPUB" ]; then`);
-        lines.push(`  NOW=$(date +%s)`);
-        lines.push(`  HS=$(wg show "$IFACE" latest-handshakes 2>/dev/null | awk -v k="$CONPUB" '$1==k{print $2}')`);
-        lines.push(`  HASFB=0; wg show "$IFACE" peers 2>/dev/null | grep -qx "$FBPUB" && HASFB=1`);
-        lines.push(`  if [ "$HASFB" = "0" ]; then`);
-        lines.push(`    if [ -z "$HS" ] || [ "$HS" = "0" ] || [ $((NOW-HS)) -gt 300 ]; then`);
-        lines.push(`      setpeer "$CONPUB" "$CONEP" "$CONIP/32"`);
-        lines.push(`      setpeer "$FBPUB" "$FBEP" "$FBALLOW"`);
-        lines.push(`      echo "$(date) 控制台失联，已切备用入口 $FBEP" >> /var/log/awa-peers.log 2>/dev/null || true`);
-        lines.push(`    fi`);
-        lines.push(`  else`);
-        lines.push(`    # 切回条件只看握手，不看 HTTP：healthUrl 常被代理/防火墙干扰，`);
-        lines.push(`    # 失败一次就会让备用 peer 永久留在 /24 上 —— 两条 /24 抢路由 = 50% 丢包。`);
-        lines.push(`    CONFRESH=0; [ -n "$HS" ] && [ "$HS" != "0" ] && [ $((NOW-HS)) -lt 120 ] && CONFRESH=1`);
-        lines.push(`    if [ "$CONFRESH" = "1" ]; then`);
-        lines.push(`      wg set "$IFACE" peer "$FBPUB" remove 2>/dev/null || true`);
-        lines.push(`      setpeer "$CONPUB" "$CONEP" "$CONALLOW"`);
-        lines.push(`      echo "$(date) 控制台恢复，已切回" >> /var/log/awa-peers.log 2>/dev/null || true`);
-        lines.push(`    else`);
-        lines.push(`      # 控制台还是不通，但备用入口 180 秒都没握手 = 它是死的。`);
-        lines.push(`      # 此时必须退回控制台（哪怕慢），否则节点会变成「两个对端都是死的」的孤儿。`);
-        lines.push(`      FBHS=$(wg show "$IFACE" latest-handshakes 2>/dev/null | awk -v k="$FBPUB" '$1==k{print $2+0}')`);
-        lines.push(`      if [ -z "$FBHS" ] || [ "$FBHS" = "0" ] || [ $((NOW-FBHS)) -gt 180 ]; then`);
-        lines.push(`        wg set "$IFACE" peer "$FBPUB" remove 2>/dev/null || true`);
-        lines.push(`        setpeer "$CONPUB" "$CONEP" "$CONALLOW"`);
-        lines.push(`        echo "$(date) 备用入口 180 秒无握手，已退回控制台" >> /var/log/awa-peers.log 2>/dev/null || true`);
-        lines.push(`      fi`);
-        lines.push(`    fi`);
-        lines.push(`  fi`);
-        lines.push(`fi`);
-      }
+      // 自动切备用入口已移除（0.49.89）。它造成过三次「节点只剩一条死 peer」的事故：
+      // 切换只判断控制台是否失联，从不验证备用入口是否真的可用，而切回又依赖被污染的握手，
+      // 于是死锁在「两条 /24 抢路由」的状态里。要第二服务端请在面板手动接管，那时才下发。
+
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
       return res.end(lines.join("\n") + "\n");
     }
