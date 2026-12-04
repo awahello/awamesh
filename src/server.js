@@ -8,7 +8,7 @@ import { startConnector, stopConnector, connectorStatus } from "./connector.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cfg, log } from "./config.js";
-import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, effectiveEndpoint, ensureForwarding, selfHealTopology, probeMesh, standbyApi, standbyScript, ddnsRun, standbyKeyOk, isStandbyInstance, autoUpgradeTick } from "./api.js";
+import { api, joinPeer, peersForNode, rekeyDevice, nodeScanScript, nodeScanResult, reportPeerHealth, takeTask, taskResult, wgEntries, updateNodeEndpoint, deployConfig, splitRoutes, publicBase, relayAlive, exportBundle, probeTunnels, sampleConnections, effectiveEndpoint, ensureForwarding, selfHealTopology, probeMesh, ensureRoutes, standbyApi, standbyScript, ddnsRun, standbyKeyOk, isStandbyInstance, autoUpgradeTick } from "./api.js";
 import { pruneSamples } from "./db.js";
 import { startProxy, probeSites } from "./proxy.js";
 import { seedIfEmpty, pruneEvents, addEvent, demoHeartbeat, clearDemo } from "./db.js";
@@ -573,6 +573,10 @@ const server = http.createServer(async (req, res) => {
         `SELF_IP=${q(data.self.address)}`,
         `FWD=${roles.includes("gateway") || roles.includes("hub") ? 1 : 0}`,
         `LANNETS=${q((data.self.routes || []).join(" "))}`,
+        // 网关发布出去的网段：必须在内核路由表里指向 awa0，
+        // 否则 `ip route get` 会走默认网关（公网），包根本进不了隧道。
+        `ROUTENETS=${q((data.self.routeNets || []).join(" "))}`,
+        `for NET in $ROUTENETS; do [ -n "$NET" ] && ip route replace "$NET" dev "$IFACE" 2>/dev/null || true; done`,
         `command -v wg >/dev/null 2>&1 || exit 0`,
         `[ "$FWD" = 1 ] && { sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true; }`,
         `if [ "$FWD" = 1 ] && command -v iptables >/dev/null 2>&1; then`,
@@ -1343,6 +1347,8 @@ server.listen(cfg.port, cfg.host, () => {
   setInterval(() => { try { selfHealTopology(); } catch { /* ignore */ } }, 60_000).unref();
   // 互通矩阵：控制台每 60 秒 ping 一遍所有节点，供面板画图
   setInterval(() => { probeMesh().catch(() => {}); }, 60_000).unref();
+  setInterval(() => { ensureRoutes().catch(() => {}); }, 60_000).unref();
+  setTimeout(() => { ensureRoutes().catch(() => {}); }, 6000).unref();
   setTimeout(() => { probeMesh().catch(() => {}); }, 4000).unref();
   // 每 60 秒给每条 mesh 连接采一次样，保留 3 天（面板「连接记录」用）
   setInterval(() => { sampleConnections().catch(() => {}); }, 60_000).unref();

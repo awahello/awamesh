@@ -593,6 +593,9 @@ export async function peersForNode(nodeToken, hostHeader) {
         // 控制台自己的公钥。空 = 这次没取到（wg 一时读不到 / 自定义服务端），
         // 节点脚本据此决定「要不要清理对端」——取不到就绝不清，否则会把控制台对端删掉（0.49.63）
         consoleKey: serverPubOnly || "",
+        // 网关发布出去的网段：节点侧必须自己 `ip route replace X dev awa0`，
+        // 因为 `wg set allowed-ips` 只改加密路由，不碰内核路由表（wg-quick 才会加）。
+        routeNets: [...new Set(routes)].filter((n) => n && n !== String(cfg.meshCidr || "10.88.0.0/24")),
         // 让节点自己 ping 一遍这些主机，通不通由它说了算（控制台不装探针）
         p2pCandidates: candidates,
         p2pDebug: dbg,
@@ -1796,6 +1799,24 @@ export async function probeMesh() {
       resolve();
     });
   })));
+}
+
+/**
+ * 控制台自己也要有「发布网段 → awa0」的内核路由，否则它转发不了：
+ * dumps 里能看到 `ip route get 10.0.0.109` 走默认网关（公网），包根本没进隧道。
+ * 每 60 秒 replace 一次（idempotent），顺便修复被别人清掉的情况。
+ */
+export async function ensureRoutes() {
+  try {
+    const { execFileSync } = await import("node:child_process");
+    const mesh = String(cfg.meshCidr || "10.88.0.0/24");
+    const nets = db.prepare("SELECT routes FROM devices WHERE revoked_at IS NULL AND IFNULL(routes,'') != ''").all()
+      .flatMap((r) => splitRoutes(r.routes));
+    for (const n of new Set(nets)) {
+      if (!n || n === mesh) continue;
+      try { execFileSync("ip", ["route", "replace", n, "dev", "awa0"], { timeout: 2000 }); } catch { /* 没有 ip 命令就算了 */ }
+    }
+  } catch { /* ignore */ }
 }
 
 /**
