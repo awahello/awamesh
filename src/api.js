@@ -606,6 +606,11 @@ export async function peersForNode(nodeToken, hostHeader) {
         // 2) /32 主机路由可以下发：比节点自己的 connected /24 更具体，压得过。
         // 3) 整段只要和本机任一网段重叠就跳过（会劫持对方 VCN / LAN）。
         routeNets: (() => {
+          // 规则 -1（最高优先级）：网关设备一条路由都不下发。
+          // 它就是流量的终点，不需要「去某个网段」的路由；而任何一条下发都可能顶掉它自己的
+          // connected 路由 —— 0.49.96 就是这样把 openwrt 后面整个内网搞掉线的。
+          // 判据：自己发布了网段 = 它是网关。
+          if (splitRoutes(self.routes || "").length) return [];
           const mine = splitRoutes(self.local_nets || "");
           if (!mine.length) return [];           // 规则 1：未知就不动
           // 规则 0：自己发布的网段绝不能发回给自己 —— 否则它的流量会指向 awa0 再绕回自己，成环。

@@ -582,10 +582,18 @@ const server = http.createServer(async (req, res) => {
         `ROUTEFILE=/tmp/awa.routes`,
         `touch "$ROUTEFILE" 2>/dev/null || true`,
         `for OLD in $(cat "$ROUTEFILE" 2>/dev/null); do`,
-        `  case " $ROUTENETS " in *" $OLD "*) ;; *) ip route del "$OLD" dev "$IFACE" 2>/dev/null || true ;; esac`,
+        `  case " $ROUTENETS " in *" $OLD "*) ;; *)`,
+        `    # 只删确实挂在 awa0 上的那条；本机 connected 路由绝不碰`,
+        `    ip route del "$OLD" dev "$IFACE" 2>/dev/null || true`,
+        `    ;; esac`,
         `done`,
         `for NET in $ROUTENETS; do`,
         `  [ -n "$NET" ] || continue`,
+        // 铁律：这个网段在本机已经有「非 awa0」的路由，就一个字都不能动。
+        // 它可能是本机自己的 LAN —— `ip route replace` 会顶掉内核生成的 connected 路由，
+        // 之后无论删哪条都会把 LAN 弄断（0.49.96 就这样把 openwrt 整个内网搞掉线了）。
+        `  BUSY=$(ip route show "$NET" 2>/dev/null | grep -v "dev $IFACE" | head -1)`,
+        `  [ -n "$BUSY" ] && continue`,
         `  ip route replace "$NET" dev "$IFACE" 2>/dev/null || true`,
         `done`,
         `printf '%s\\n' $ROUTENETS > "$ROUTEFILE" 2>/dev/null || true`,
