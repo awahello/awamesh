@@ -880,8 +880,14 @@ function openMore(dev) {
       if (op === "uninstall") {
         try {
           const r = await api(`/api/devices/${encodeURIComponent(dev.id)}/uninstall`);
+          // 后端返回的是 { shell, ps }；以前读 r.command/r.script，两个都不存在 → 框是空的
+          const sh = r.shell || r.command || r.script || "";
+          const ps = r.ps || "";
           mask.querySelector(".modal").insertAdjacentHTML("beforeend",
-            `<div class="dim" style="font-size:11px;margin-top:10px">在那台机器上以 root 执行：</div><div class="code block" style="max-height:180px">${esc(r.command || r.script || "")}</div>`);
+            `<div class="dim" style="font-size:11px;margin-top:10px">在那台机器上以 root 执行：</div>
+             <div class="code block" style="max-height:180px">${esc(sh)}</div>` +
+            (ps ? `<div class="dim" style="font-size:11px;margin-top:8px">Windows（管理员终端）：</div>
+                   <div class="code block" style="max-height:180px">${esc(ps)}</div>` : ""));
         } catch (e) { toast(e.message, true); }
         return;
       }
