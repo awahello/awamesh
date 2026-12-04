@@ -600,8 +600,10 @@ export async function peersForNode(nodeToken, hostHeader) {
         // 与节点自身 connected 网段重叠的发布网段不下发：
         // 例：openwrt 发布 10.0.0.0/16，而 Oracle 节点自己的内网就是 10.0.0.0/24，
         // 硬塞一条 /16 会把这些节点对同 VCN 其他子网的访问全部劫持进隧道。
+        // /32 主机路由永远下发：它比节点自己的 connected /24 更具体，能压过本地网段。
+        // 只有「整段」与本地网段重叠时才跳过（那会把对方 VCN 其他子网一并劫持）。
         routeNets: [...new Set(routes)].filter((n) => n && n !== String(cfg.meshCidr || "10.88.0.0/24")
-          && !splitRoutes(self.local_nets || "").some((l) => netsOverlap(l, n))),
+          && (n.endsWith("/32") || !splitRoutes(self.local_nets || "").some((l) => netsOverlap(l, n)))),
         // 让节点自己 ping 一遍这些主机，通不通由它说了算（控制台不装探针）
         p2pCandidates: candidates,
         p2pDebug: dbg,
@@ -1905,7 +1907,7 @@ export function auditFleet() {
     const local = splitRoutes(d.local_nets || "");
     if (!local.length) continue;
     for (const net of published) {
-      if (net === mesh) continue;
+      if (net === mesh || net.endsWith("/32")) continue;   // 主机路由不受本地网段影响
       const hit = local.find((l) => netsOverlap(l, net));
       if (!hit) continue;
       issues.push({
